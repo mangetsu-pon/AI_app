@@ -1,0 +1,2591 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BSK-300FA/S 3D PLCシミュレータ</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', 'Noto Sans JP', sans-serif;
+      background-color: #f1f5f9;
+      color: #1e293b;
+      overflow: hidden;
+    }
+    .font-mono-code {
+      font-family: 'JetBrains Mono', 'Consolas', monospace;
+    }
+    ::-webkit-scrollbar {
+      width: 7px;
+      height: 7px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #e2e8f0;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #94a3b8;
+      border-radius: 4px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #64748b;
+    }
+    /* 押しボタンスイッチ：位置ズレ(translateY等)を一切起こさず発光のみで表現 */
+    .fa-btn {
+      position: relative;
+      transition: box-shadow 0.08s ease, filter 0.08s ease, background-color 0.08s ease, border-color 0.08s ease;
+      box-shadow: 0 2px 0 rgba(0,0,0,0.35), inset 0 1px 1px rgba(255,255,255,0.4);
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+    .fa-btn.pressed-green {
+      background-color: #22c55e !important;
+      border-color: #bbf7d0 !important;
+      box-shadow: 0 0 16px #4ade80, 0 2px 0 rgba(0,0,0,0.35), inset 0 0 8px rgba(255,255,255,0.85);
+      filter: brightness(1.15);
+    }
+    .fa-btn.pressed-red {
+      background-color: #ef4444 !important;
+      border-color: #fecaca !important;
+      box-shadow: 0 0 16px #f87171, 0 2px 0 rgba(0,0,0,0.35), inset 0 0 8px rgba(255,255,255,0.85);
+      filter: brightness(1.15);
+    }
+    /* ラダーグリッド */
+    .ladder-cell {
+      position: relative;
+      height: 44px;
+      border-right: 1px dotted #cbd5e1;
+      border-bottom: 1px dotted #cbd5e1;
+      cursor: pointer;
+      user-select: none;
+    }
+    .ladder-cell.selected {
+      outline: 2px solid #2563eb;
+      outline-offset: -2px;
+      background-color: rgba(37, 99, 235, 0.14) !important;
+      z-index: 5;
+    }
+    .ladder-cell.in-range {
+      background-color: rgba(37, 99, 235, 0.10) !important;
+      box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.45);
+      z-index: 4;
+    }
+    .ladder-row-uncompiled {
+      background-color: #e2e8f0;
+    }
+    .ladder-row-compiled {
+      background-color: #ffffff;
+    }
+  </style>
+</head>
+<body class="h-screen w-screen flex flex-col overflow-hidden select-none">
+
+  <!-- 上部ヘッダー（全リセット・RUN(運転)・STOP(停止)のみ） -->
+  <header class="bg-slate-900 text-white px-3 py-2 flex items-center justify-between gap-2 shrink-0 shadow z-30">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <span class="bg-blue-600 text-white font-bold px-2 py-0.5 rounded text-xs tracking-wider shrink-0">FX3G-40MR</span>
+      <h1 class="text-sm sm:text-base font-bold truncate">BSK-300FA/S 3D PLCシミュレータ</h1>
+    </div>
+
+    <div class="flex items-center gap-2 shrink-0">
+      <!-- 全リセット -->
+      <button onclick="resetAll()" class="bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs px-2.5 py-1 rounded transition-colors" title="機械位置・ワーク・PLC内部状態をすべて初期化します">
+        🔄 全リセット
+      </button>
+
+      <!-- RUN / STOP 切替スイッチ（わかりやすい日本語表記＋ツールチップ） -->
+      <div class="flex items-center bg-slate-800 p-0.5 rounded border border-slate-700">
+        <button id="btnRun" class="px-3 py-1 rounded text-xs font-bold transition-colors bg-slate-700 text-slate-300 hover:bg-emerald-600 hover:text-white" title="RUN: ラダー図を実行して装置を動かします">
+          ▶ RUN (運転)
+        </button>
+        <button id="btnStop" class="px-3 py-1 rounded text-xs font-bold transition-colors bg-rose-600 text-white ml-0.5" title="STOP: プログラムを停止して全出力をOFFにします。I/O強制出力テストや編集時に使います">
+          ■ STOP (停止)
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 警告バナー（安全停止・落下・出力競合） -->
+  <div id="alertBanner" class="hidden bg-red-600 text-white px-3 py-1.5 text-xs font-bold flex items-center justify-between shrink-0 shadow">
+    <div class="flex items-center gap-2 truncate">
+      <span>⚠️</span>
+      <span id="alertMsg" class="truncate">警告メッセージ</span>
+    </div>
+    <button onclick="dismissAlert()" class="bg-red-800 hover:bg-red-900 px-2 py-0.5 rounded text-[11px] shrink-0 ml-2">閉じる</button>
+  </div>
+
+  <!-- メイン2カラム（100vhに収まるレイアウト） -->
+  <main class="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden p-2 gap-2">
+
+    <!-- 左カラム：状態案内バー ＋ 3Dビュー ＋ I/O LEDバー ＋ 操作パネル ＋ ワーク配置 -->
+    <section class="lg:w-[46%] flex flex-col gap-1.5 min-h-0 h-full">
+
+      <!-- 初めて使う人向けの RUN / STOP 状態案内バー -->
+      <div id="runGuideBar" class="rounded-lg px-3 py-1.5 text-xs font-bold flex items-center justify-between gap-2 shrink-0 border transition-colors bg-rose-50 border-rose-300 text-rose-800">
+        <span id="runGuideText" class="leading-snug break-words">■ 現在 STOP（停止中・PLC出力OFF／非常停止ではありません）。動かすには右上の「▶ RUN (運転)」を押してください。</span>
+      </div>
+
+      <!-- 1. 3Dビューコンテナ -->
+      <div class="flex-1 bg-slate-800 rounded-xl border border-slate-300 shadow-sm relative overflow-hidden min-h-[180px]">
+        <div id="threeContainer" class="w-full h-full cursor-grab active:cursor-grabbing"></div>
+
+        <!-- 左上：視点切替ボタン -->
+        <div class="absolute top-2 left-2 flex items-center gap-1 bg-slate-900/80 backdrop-blur-sm p-1 rounded-lg border border-slate-700 text-[11px] text-white">
+          <button onclick="setCameraView('iso')" class="px-2 py-0.5 rounded hover:bg-blue-600 transition-colors font-medium">斜め</button>
+          <button onclick="setCameraView('top')" class="px-2 py-0.5 rounded hover:bg-blue-600 transition-colors font-medium">上面</button>
+          <button onclick="setCameraView('front')" class="px-2 py-0.5 rounded hover:bg-blue-600 transition-colors font-medium">正面</button>
+        </div>
+
+        <!-- 左中下：コンベア駆動インジケータ（駆動中のみ点灯） -->
+        <div class="absolute bottom-8 left-2 flex items-center gap-1.5 pointer-events-none">
+          <div id="indM1" class="hidden bg-emerald-600/90 text-white text-[10px] font-bold px-2 py-0.5 rounded shadow border border-emerald-300">
+            ◀ 供給コンベア(M1) 駆動中
+          </div>
+          <div id="indM2F" class="hidden bg-emerald-600/90 text-white text-[10px] font-bold px-2 py-0.5 rounded shadow border border-emerald-300">
+            仕分けコンベア(M2) 正転 ▶
+          </div>
+          <div id="indM2R" class="hidden bg-amber-500/95 text-slate-900 text-[10px] font-bold px-2 py-0.5 rounded shadow border border-amber-200">
+            ◀ 仕分けコンベア(M2) 逆転
+          </div>
+        </div>
+
+        <!-- 右上：箱カウント＆落下数オーバーレイ -->
+        <div class="absolute top-2 right-2 flex flex-col gap-0.5 bg-slate-900/80 backdrop-blur-sm px-2.5 py-1.5 rounded-lg border border-slate-700 text-[11px] text-slate-100 font-mono-code pointer-events-none">
+          <div class="flex items-center justify-between gap-3"><span class="text-blue-400 font-bold">青箱(白):</span><span id="ovBlue">白0 黒0</span></div>
+          <div class="flex items-center justify-between gap-3"><span class="text-yellow-400 font-bold">黄箱(黒):</span><span id="ovYellow">白0 黒0</span></div>
+          <div class="flex items-center justify-between gap-3"><span class="text-slate-300 font-bold">黒箱(左):</span><span id="ovBlack">白0 黒0</span></div>
+          <div class="flex items-center justify-between gap-3 border-t border-slate-700 pt-0.5 mt-0.5"><span class="text-rose-400 font-bold">落下数:</span><span id="ovDropped">0</span></div>
+        </div>
+
+        <!-- 左下：操作ヒント -->
+        <div class="absolute bottom-2 left-2 bg-slate-900/70 text-slate-300 text-[10px] px-2 py-0.5 rounded pointer-events-none">
+          ドラッグ: 回転 / ホイール: ズーム
+        </div>
+      </div>
+
+      <!-- 下部パネル（I/O LEDバー ＋ BS1〜BS4 ＋ 4列ワーク配置） -->
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-2 shrink-0 flex flex-col gap-2">
+
+        <!-- 2. リアルタイム I/O LEDバー -->
+        <div class="bg-slate-900 text-slate-200 rounded-lg px-2 py-1.5 text-[10px] font-mono-code flex flex-col gap-1">
+          <div class="flex items-center gap-1 flex-wrap">
+            <span class="text-sky-400 font-bold w-8 shrink-0">IN X:</span>
+            <div id="miniLedX" class="flex items-center gap-1 flex-wrap"></div>
+          </div>
+          <div class="flex items-center gap-1 flex-wrap">
+            <span class="text-emerald-400 font-bold w-8 shrink-0">OUT Y:</span>
+            <div id="miniLedY" class="flex items-center gap-1 flex-wrap"></div>
+          </div>
+        </div>
+
+        <!-- 3. 操作パネル（上ラベル: X00〜X03＋固定幅OFF/ON、ボタン本体: BS1〜BS4、位置ズレなし） -->
+        <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-100 rounded-lg px-3 py-1.5 border border-slate-200">
+          <div class="flex items-center gap-3">
+            <div class="flex flex-col items-center w-[62px]">
+              <div class="flex items-center justify-between w-full mb-1">
+                <span class="text-[10px] font-mono-code font-bold text-slate-700">X00</span>
+                <span id="pillX00" class="w-8 text-center text-[9px] py-0.5 rounded bg-slate-300 text-slate-600 font-bold leading-none">OFF</span>
+              </div>
+              <button id="btnX00" data-dev="X00" data-color="green" class="fa-btn w-full h-7 rounded bg-emerald-600 hover:bg-emerald-500 border-2 border-emerald-800 text-white font-bold text-[11px]">BS1</button>
+            </div>
+
+            <div class="flex flex-col items-center w-[62px]">
+              <div class="flex items-center justify-between w-full mb-1">
+                <span class="text-[10px] font-mono-code font-bold text-slate-700">X01</span>
+                <span id="pillX01" class="w-8 text-center text-[9px] py-0.5 rounded bg-slate-300 text-slate-600 font-bold leading-none">OFF</span>
+              </div>
+              <button id="btnX01" data-dev="X01" data-color="green" class="fa-btn w-full h-7 rounded bg-emerald-600 hover:bg-emerald-500 border-2 border-emerald-800 text-white font-bold text-[11px]">BS2</button>
+            </div>
+
+            <div class="flex flex-col items-center w-[62px]">
+              <div class="flex items-center justify-between w-full mb-1">
+                <span class="text-[10px] font-mono-code font-bold text-slate-700">X02</span>
+                <span id="pillX02" class="w-8 text-center text-[9px] py-0.5 rounded bg-slate-300 text-slate-600 font-bold leading-none">OFF</span>
+              </div>
+              <button id="btnX02" data-dev="X02" data-color="red" class="fa-btn w-full h-7 rounded bg-red-600 hover:bg-red-500 border-2 border-red-800 text-white font-bold text-[11px]">BS3</button>
+            </div>
+
+            <div class="flex flex-col items-center w-[62px]">
+              <div class="flex items-center justify-between w-full mb-1">
+                <span class="text-[10px] font-mono-code font-bold text-slate-700">X03</span>
+                <span id="pillX03" class="w-8 text-center text-[9px] py-0.5 rounded bg-slate-300 text-slate-600 font-bold leading-none">OFF</span>
+              </div>
+              <button id="btnX03" data-dev="X03" data-color="red" class="fa-btn w-full h-7 rounded bg-red-600 hover:bg-red-500 border-2 border-red-800 text-white font-bold text-[11px]">BS4</button>
+            </div>
+          </div>
+
+          <label class="flex items-center gap-1.5 text-xs text-slate-700 font-semibold cursor-pointer bg-white px-2.5 py-1.5 rounded border border-slate-300 shadow-sm">
+            <input type="checkbox" id="chkLockMode" class="rounded text-blue-600">
+            <span>ロック</span>
+          </label>
+        </div>
+
+        <!-- 4. ワーク配置コントロール（4列トグル＋各列の下に左/右位置ボタン＋右端に全クリア） -->
+        <div class="grid grid-cols-5 gap-1.5 text-[11px]">
+          <div class="flex flex-col gap-1">
+            <button id="wkBtn_supW" onclick="toggleWorkSlot('supW')" class="w-full py-1.5 px-1 rounded border font-bold transition-colors flex items-center justify-center gap-1 bg-slate-200 hover:bg-slate-300 border-slate-300 text-slate-700">
+              <span class="w-2.5 h-2.5 bg-white border border-slate-500 rounded-sm inline-block shrink-0"></span>供給 白
+            </button>
+            <div class="grid grid-cols-2 gap-0.5 text-[10px]">
+              <button id="posBtn_supW_L" onclick="setSlotPos('supW','L')" class="py-0.5 rounded border font-bold bg-blue-100 border-blue-400 text-blue-700" title="PHS1位置(左端)">左</button>
+              <button id="posBtn_supW_R" onclick="setSlotPos('supW','R')" class="py-0.5 rounded border font-medium bg-slate-50 border-slate-300 text-slate-500" title="搬送開始位置(右端)">右</button>
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-1">
+            <button id="wkBtn_supB" onclick="toggleWorkSlot('supB')" class="w-full py-1.5 px-1 rounded border font-bold transition-colors flex items-center justify-center gap-1 bg-slate-200 hover:bg-slate-300 border-slate-300 text-slate-700">
+              <span class="w-2.5 h-2.5 bg-slate-900 border border-slate-500 rounded-sm inline-block shrink-0"></span>供給 黒
+            </button>
+            <div class="grid grid-cols-2 gap-0.5 text-[10px]">
+              <button id="posBtn_supB_L" onclick="setSlotPos('supB','L')" class="py-0.5 rounded border font-bold bg-blue-100 border-blue-400 text-blue-700" title="PHS1位置(左端)">左</button>
+              <button id="posBtn_supB_R" onclick="setSlotPos('supB','R')" class="py-0.5 rounded border font-medium bg-slate-50 border-slate-300 text-slate-500" title="搬送開始位置(右端)">右</button>
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-1">
+            <button id="wkBtn_srtW" onclick="toggleWorkSlot('srtW')" class="w-full py-1.5 px-1 rounded border font-bold transition-colors flex items-center justify-center gap-1 bg-slate-200 hover:bg-slate-300 border-slate-300 text-slate-700">
+              <span class="w-2.5 h-2.5 bg-white border border-slate-500 rounded-sm inline-block shrink-0"></span>仕分 白
+            </button>
+            <div class="grid grid-cols-2 gap-0.5 text-[10px]">
+              <button id="posBtn_srtW_L" onclick="setSlotPos('srtW','L')" class="py-0.5 rounded border font-bold bg-blue-100 border-blue-400 text-blue-700" title="PHS3位置(左端)">左</button>
+              <button id="posBtn_srtW_R" onclick="setSlotPos('srtW','R')" class="py-0.5 rounded border font-medium bg-slate-50 border-slate-300 text-slate-500" title="PHS5位置(右端)">右</button>
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-1">
+            <button id="wkBtn_srtB" onclick="toggleWorkSlot('srtB')" class="w-full py-1.5 px-1 rounded border font-bold transition-colors flex items-center justify-center gap-1 bg-slate-200 hover:bg-slate-300 border-slate-300 text-slate-700">
+              <span class="w-2.5 h-2.5 bg-slate-900 border border-slate-500 rounded-sm inline-block shrink-0"></span>仕分 黒
+            </button>
+            <div class="grid grid-cols-2 gap-0.5 text-[10px]">
+              <button id="posBtn_srtB_L" onclick="setSlotPos('srtB','L')" class="py-0.5 rounded border font-bold bg-blue-100 border-blue-400 text-blue-700" title="PHS3位置(左端)">左</button>
+              <button id="posBtn_srtB_R" onclick="setSlotPos('srtB','R')" class="py-0.5 rounded border font-medium bg-slate-50 border-slate-300 text-slate-500" title="PHS5位置(右端)">右</button>
+            </div>
+          </div>
+
+          <div class="flex flex-col">
+            <button onclick="clearAllWorks()" class="w-full h-full bg-slate-200 hover:bg-rose-100 hover:text-rose-700 hover:border-rose-300 border border-slate-300 text-slate-700 font-bold rounded transition-colors flex flex-col items-center justify-center gap-0.5">
+              <span>🗑</span>
+              <span>全クリア</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 右カラム：GX Works2風 ブロック配置ラダーエディタ / I/Oモニタ / 割付表 -->
+    <section class="lg:w-[54%] bg-white rounded-xl border border-slate-200 shadow-sm flex flex-col min-h-0 h-full overflow-hidden">
+      <!-- タブバー -->
+      <div class="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-2 pt-1.5 shrink-0">
+        <div class="flex gap-1">
+          <button id="tabBtnLadder" onclick="switchTab('ladder')" class="px-3 py-1.5 text-xs font-bold rounded-t-lg border-t border-l border-r border-slate-200 bg-white text-blue-600 -mb-px">
+            📐 ラダー図編集
+          </button>
+          <button id="tabBtnIo" onclick="switchTab('io')" class="px-3 py-1.5 text-xs font-semibold rounded-t-lg text-slate-600 hover:bg-slate-100">
+            🔌 I/Oモニタ・強制出力
+          </button>
+          <button id="tabBtnRef" onclick="switchTab('ref')" class="px-3 py-1.5 text-xs font-semibold rounded-t-lg text-slate-600 hover:bg-slate-100">
+            📖 I/O割付表
+          </button>
+        </div>
+        <span id="compileBadge" class="text-[11px] font-bold text-emerald-600 pr-2">自動反映</span>
+      </div>
+
+      <!-- タブ1：GX Works2風 ブロック配置式ラダーエディタ -->
+      <div id="tabLadder" class="flex-1 flex flex-col min-h-0 overflow-hidden">
+        <!-- 上段ツールバー：課題4-1サンプル・保存/読込・ニーモニック・変換 -->
+        <div class="bg-slate-50 border-b border-slate-200 px-2 py-1.5 flex flex-wrap items-center justify-between gap-1.5 shrink-0">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button onclick="clearLadderGrid()" class="px-2 py-1 bg-white hover:bg-rose-50 border border-slate-300 rounded text-xs font-semibold text-rose-600 shadow-sm">
+              🗑 回路クリア
+            </button>
+            <button onclick="openSaveModal()" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold shadow-sm transition-colors">
+              💾 保存 / 読込
+            </button>
+            <button onclick="openMnemonicModal()" class="px-2 py-1 bg-white hover:bg-slate-100 border border-slate-300 rounded text-xs font-semibold text-slate-700 shadow-sm">
+              📝 ニーモニック
+            </button>
+          </div>
+
+        </div>
+
+        <!-- 下段ツールバー：GX Works2 準拠 回路記号アイコン -->
+        <div class="bg-slate-100 border-b border-slate-200 px-2 py-1 flex flex-wrap items-center justify-between gap-1 shrink-0">
+          <div class="flex flex-wrap items-center gap-0.5">
+            <!-- F5: a接点 -->
+            <button onclick="openCellModal('NO')" class="w-9 py-0.5 bg-white hover:bg-blue-50 border border-slate-300 rounded flex flex-col items-center justify-center leading-none text-slate-800" title="a接点 (F5)">
+              <svg viewBox="0 0 28 14" class="w-6 h-3.5"><line x1="1" y1="7" x2="10" y2="7" stroke="currentColor" stroke-width="1.6"/><line x1="10" y1="2" x2="10" y2="12" stroke="currentColor" stroke-width="1.8"/><line x1="18" y1="2" x2="18" y2="12" stroke="currentColor" stroke-width="1.8"/><line x1="18" y1="7" x2="27" y2="7" stroke="currentColor" stroke-width="1.6"/></svg>
+              <span class="text-[9px] font-mono-code font-bold mt-0.5">F5</span>
+            </button>
+            <!-- sF5: 並列a接点 -->
+            <button onclick="openCellModal('OR_NO')" class="w-9 py-0.5 bg-white hover:bg-blue-50 border border-slate-300 rounded flex flex-col items-center justify-center leading-none text-slate-800" title="並列a接点 (Shift+F5)">
+              <svg viewBox="0 0 28 14" class="w-6 h-3.5"><line x1="3" y1="1" x2="3" y2="9" stroke="currentColor" stroke-width="1.5"/><line x1="3" y1="9" x2="10" y2="9" stroke="currentColor" stroke-width="1.5"/><line x1="10" y1="4" x2="10" y2="13" stroke="currentColor" stroke-width="1.8"/><line x1="18" y1="4" x2="18" y2="13" stroke="currentColor" stroke-width="1.8"/><line x1="18" y1="9" x2="25" y2="9" stroke="currentColor" stroke-width="1.5"/><line x1="25" y1="1" x2="25" y2="9" stroke="currentColor" stroke-width="1.5"/></svg>
+              <span class="text-[9px] font-mono-code font-bold mt-0.5">sF5</span>
+            </button>
+            <!-- F6: b接点 -->
+            <button onclick="openCellModal('NC')" class="w-9 py-0.5 bg-white hover:bg-blue-50 border border-slate-300 rounded flex flex-col items-center justify-center leading-none text-slate-800" title="b接点 (F6)">
+              <svg viewBox="0 0 28 14" class="w-6 h-3.5"><line x1="1" y1="7" x2="10" y2="7" stroke="currentColor" stroke-width="1.6"/><line x1="10" y1="2" x2="10" y2="12" stroke="currentColor" stroke-width="1.8"/><line x1="18" y1="2" x2="18" y2="12" stroke="currentColor" stroke-width="1.8"/><line x1="18" y1="7" x2="27" y2="7" stroke="currentColor" stroke-width="1.6"/><line x1="8" y1="12" x2="20" y2="2" stroke="currentColor" stroke-width="1.5"/></svg>
+              <span class="text-[9px] font-mono-code font-bold mt-0.5">F6</span>
+            </button>
+            <!-- sF6: 並列b接点 -->
+            <button onclick="openCellModal('OR_NC')" class="w-9 py-0.5 bg-white hover:bg-blue-50 border border-slate-300 rounded flex flex-col items-center justify-center leading-none text-slate-800" title="並列b接点 (Shift+F6)">
+              <svg viewBox="0 0 28 14" class="w-6 h-3.5"><line x1="3" y1="1" x2="3" y2="9" stroke="currentColor" stroke-width="1.5"/><line x1="3" y1="9" x2="10" y2="9" stroke="currentColor" stroke-width="1.5"/><line x1="10" y1="4" x2="10" y2="13" stroke="currentColor" stroke-width="1.8"/><line x1="18" y1="4" x2="18" y2="13" stroke="currentColor" stroke-width="1.8"/><line x1="18" y1="9" x2="25" y2="9" stroke="currentColor" stroke-width="1.5"/><line x1="25" y1="1" x2="25" y2="9" stroke="currentColor" stroke-width="1.5"/><line x1="8" y1="13" x2="20" y2="4" stroke="currentColor" stroke-width="1.4"/></svg>
+              <span class="text-[9px] font-mono-code font-bold mt-0.5">sF6</span>
+            </button>
+            <!-- F7: コイル -->
+            <button onclick="openCellModal('OUT')" class="w-9 py-0.5 bg-white hover:bg-blue-50 border border-slate-300 rounded flex flex-col items-center justify-center leading-none text-slate-800" title="コイル (F7)">
+              <svg viewBox="0 0 28 14" class="w-6 h-3.5"><line x1="1" y1="7" x2="8" y2="7" stroke="currentColor" stroke-width="1.6"/><path d="M11 2 Q6 7 11 12" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M17 2 Q22 7 17 12" fill="none" stroke="currentColor" stroke-width="1.7"/><line x1="20" y1="7" x2="27" y2="7" stroke="currentColor" stroke-width="1.6"/></svg>
+              <span class="text-[9px] font-mono-code font-bold mt-0.5">F7</span>
+            </button>
+            <!-- F8: 応用命令 -->
+            <button onclick="openCellModal('APP')" class="w-9 py-0.5 bg-white hover:bg-blue-50 border border-slate-300 rounded flex flex-col items-center justify-center leading-none text-slate-800" title="応用命令 SET/RST/T/C/PLS/PLF (F8)">
+              <svg viewBox="0 0 28 14" class="w-6 h-3.5"><line x1="1" y1="7" x2="7" y2="7" stroke="currentColor" stroke-width="1.6"/><polyline points="11,2 7,2 7,12 11,12" fill="none" stroke="currentColor" stroke-width="1.6"/><polyline points="17,2 21,2 21,12 17,12" fill="none" stroke="currentColor" stroke-width="1.6"/><line x1="21" y1="7" x2="27" y2="7" stroke="currentColor" stroke-width="1.6"/></svg>
+              <span class="text-[9px] font-mono-code font-bold mt-0.5">F8</span>
+            </button>
+
+            <div class="w-px h-6 bg-slate-300 mx-0.5"></div>
+
+            <!-- F9: 横線 -->
+            <button onclick="placeHLine()" class="w-9 py-0.5 bg-white hover:bg-blue-50 border border-slate-300 rounded flex flex-col items-center justify-center leading-none text-slate-800" title="横線 (F9)">
+              <svg viewBox="0 0 28 14" class="w-6 h-3.5"><line x1="3" y1="7" x2="25" y2="7" stroke="currentColor" stroke-width="1.8"/></svg>
+              <span class="text-[9px] font-mono-code font-bold mt-0.5">F9</span>
+            </button>
+            <!-- sF9: 縦線 -->
+            <button onclick="toggleVLine()" class="w-9 py-0.5 bg-white hover:bg-blue-50 border border-slate-300 rounded flex flex-col items-center justify-center leading-none text-slate-800" title="縦線の追加/切替 (Shift+F9)">
+              <svg viewBox="0 0 28 14" class="w-6 h-3.5"><line x1="14" y1="1" x2="14" y2="13" stroke="currentColor" stroke-width="1.8"/></svg>
+              <span class="text-[9px] font-mono-code font-bold mt-0.5">sF9</span>
+            </button>
+            <!-- cF10: 縦線削除 -->
+            <button onclick="deleteVLine()" class="w-9 py-0.5 bg-white hover:bg-rose-50 border border-slate-300 rounded flex flex-col items-center justify-center leading-none text-rose-600" title="縦線削除 (Ctrl+F10 / Alt+F9)">
+              <svg viewBox="0 0 28 14" class="w-6 h-3.5"><line x1="14" y1="1" x2="14" y2="13" stroke="currentColor" stroke-width="1.8"/><line x1="8" y1="3" x2="20" y2="11" stroke="#dc2626" stroke-width="1.8"/><line x1="20" y1="3" x2="8" y2="11" stroke="#dc2626" stroke-width="1.8"/></svg>
+              <span class="text-[9px] font-mono-code font-bold mt-0.5">cF10</span>
+            </button>
+
+            <div class="w-px h-6 bg-slate-300 mx-0.5"></div>
+
+            <!-- sF7: 立ち上がり接点 -->
+            <button onclick="openCellModal('UP')" class="w-9 py-0.5 bg-white hover:bg-blue-50 border border-slate-300 rounded flex flex-col items-center justify-center leading-none text-slate-800" title="立ち上がりパルス接点 (Shift+F7)">
+              <svg viewBox="0 0 28 14" class="w-6 h-3.5"><line x1="1" y1="7" x2="8" y2="7" stroke="currentColor" stroke-width="1.5"/><line x1="8" y1="2" x2="8" y2="12" stroke="currentColor" stroke-width="1.7"/><line x1="20" y1="2" x2="20" y2="12" stroke="currentColor" stroke-width="1.7"/><line x1="20" y1="7" x2="27" y2="7" stroke="currentColor" stroke-width="1.5"/><line x1="14" y1="11" x2="14" y2="3" stroke="currentColor" stroke-width="1.5"/><polyline points="11.5,5.5 14,3 16.5,5.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
+              <span class="text-[9px] font-mono-code font-bold mt-0.5">sF7</span>
+            </button>
+            <!-- sF8: 立ち下がり接点 -->
+            <button onclick="openCellModal('DN')" class="w-9 py-0.5 bg-white hover:bg-blue-50 border border-slate-300 rounded flex flex-col items-center justify-center leading-none text-slate-800" title="立ち下がりパルス接点 (Shift+F8)">
+              <svg viewBox="0 0 28 14" class="w-6 h-3.5"><line x1="1" y1="7" x2="8" y2="7" stroke="currentColor" stroke-width="1.5"/><line x1="8" y1="2" x2="8" y2="12" stroke="currentColor" stroke-width="1.7"/><line x1="20" y1="2" x2="20" y2="12" stroke="currentColor" stroke-width="1.7"/><line x1="20" y1="7" x2="27" y2="7" stroke="currentColor" stroke-width="1.5"/><line x1="14" y1="3" x2="14" y2="11" stroke="currentColor" stroke-width="1.5"/><polyline points="11.5,8.5 14,11 16.5,8.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
+              <span class="text-[9px] font-mono-code font-bold mt-0.5">sF8</span>
+            </button>
+
+            <div class="w-px h-6 bg-slate-300 mx-0.5"></div>
+
+            <!-- 削除 -->
+            <button onclick="deleteSelectedCell()" class="px-2 py-1.5 bg-white hover:bg-rose-50 border border-slate-300 rounded text-[11px] font-bold text-rose-600" title="削除 (Delete)">削除</button>
+          </div>
+          <div class="flex items-center gap-1">
+            <button onclick="insertRow()" class="px-1.5 py-1 bg-white hover:bg-slate-50 border border-slate-300 rounded text-[11px] font-semibold text-slate-700">+行</button>
+            <button onclick="deleteRow()" class="px-1.5 py-1 bg-white hover:bg-slate-50 border border-slate-300 rounded text-[11px] font-semibold text-slate-700">-行</button>
+          </div>
+        </div>
+
+        <!-- 二重コイル警告 -->
+        <div id="ladderWarnBox" class="hidden bg-amber-50 border-b border-amber-300 px-3 py-1.5 text-[11px] text-amber-800 font-mono-code shrink-0"></div>
+
+        <!-- グリッド描画エリア (11列: 接点10列 + コイル1列) -->
+        <div id="ladderGridScroll" class="flex-1 overflow-auto p-2 bg-slate-100">
+          <div id="ladderGridWrap" class="inline-block min-w-full bg-white border border-slate-300 rounded shadow-sm"></div>
+        </div>
+      </div>
+
+      <!-- タブ2：I/Oモニタ・強制出力 -->
+      <div id="tabIo" class="hidden flex-1 flex-col p-3 gap-3 overflow-y-auto min-h-0">
+        <div class="bg-blue-50 border border-blue-200 rounded-lg p-2 text-xs text-blue-800 shrink-0">
+          💡 <strong>強制出力テスト：</strong>ヘッダーが <strong>STOP (停止)</strong> のとき、出力(Y)の行をクリックすると強制ON/OFFできます（RUNに切り替えると自動的に初期化されます）。
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <h3 class="text-xs font-bold text-slate-700 mb-1">入力デバイス (X00〜X17)</h3>
+            <div id="ioInputList" class="border border-slate-200 rounded-lg divide-y divide-slate-100 text-[11px] bg-white"></div>
+          </div>
+          <div>
+            <h3 class="text-xs font-bold text-slate-700 mb-1">出力デバイス (Y00〜Y12) <span class="text-rose-600 font-normal">[STOP時クリック]</span></h3>
+            <div id="ioOutputList" class="border border-slate-200 rounded-lg divide-y divide-slate-100 text-[11px] bg-white"></div>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <div class="border border-slate-200 rounded-lg p-2 bg-slate-50 space-y-1.5">
+            <div>
+              <h3 class="text-[11px] font-bold text-slate-700 mb-1">一般内部リレー (M0〜)</h3>
+              <div id="ioMList" class="text-[11px] font-mono-code text-slate-600 flex flex-wrap gap-1">なし</div>
+            </div>
+            <div class="pt-1 border-t border-slate-200">
+              <h3 class="text-[11px] font-bold text-slate-700 mb-1">特殊リレー (M8000〜)</h3>
+              <div id="ioSpecialMList" class="text-[11px] font-mono-code text-slate-600 flex flex-wrap gap-1">なし</div>
+            </div>
+          </div>
+          <div class="border border-slate-200 rounded-lg p-2 bg-slate-50">
+            <h3 class="text-[11px] font-bold text-slate-700 mb-1">タイマ (T: 100ms単位)</h3>
+            <div id="ioTList" class="text-[11px] font-mono-code text-slate-600 space-y-0.5">使用なし</div>
+          </div>
+          <div class="border border-slate-200 rounded-lg p-2 bg-slate-50">
+            <h3 class="text-[11px] font-bold text-slate-700 mb-1">カウンタ (C)</h3>
+            <div id="ioCList" class="text-[11px] font-mono-code text-slate-600 space-y-0.5">使用なし</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- タブ3：I/O割付表 -->
+      <div id="tabRef" class="hidden flex-1 flex-col p-3 gap-3 overflow-y-auto min-h-0 text-xs">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <h3 class="font-bold text-slate-800 mb-1.5">入力割付 (X00〜X17)</h3>
+            <table class="w-full border-collapse border border-slate-300 text-[11px]">
+              <thead class="bg-slate-100">
+                <tr><th class="border border-slate-300 px-1.5 py-1">入力</th><th class="border border-slate-300 px-1.5 py-1">端子</th><th class="border border-slate-300 px-1.5 py-1">内容</th></tr>
+              </thead>
+              <tbody id="refInputTable"></tbody>
+            </table>
+          </div>
+          <div>
+            <h3 class="font-bold text-slate-800 mb-1.5">出力割付 (Y00〜Y12)</h3>
+            <table class="w-full border-collapse border border-slate-300 text-[11px]">
+              <thead class="bg-slate-100">
+                <tr><th class="border border-slate-300 px-1.5 py-1">出力</th><th class="border border-slate-300 px-1.5 py-1">端子</th><th class="border border-slate-300 px-1.5 py-1">内容</th></tr>
+              </thead>
+              <tbody id="refOutputTable"></tbody>
+            </table>
+            <div class="mt-2.5 p-2 bg-purple-50 border border-purple-200 rounded text-[11px] font-mono-code space-y-0.5">
+              <div class="font-bold text-purple-900">対応特殊リレー</div>
+              <div>M8000: RUN中常時ON / M8002: 初回パルス</div>
+              <div>M8011(10ms) / M8012(100ms) / M8013(1秒)</div>
+            </div>
+            <div class="mt-2 p-2 bg-slate-50 border border-slate-200 rounded text-[11px] space-y-0.5">
+              <div class="font-bold text-slate-800">ショートカットキー (GX Works2風)</div>
+              <div>F5/F6: a/b接点 ｜ sF5/sF6: 並列a/b ｜ sF7/sF8: 立ち上がり/下がり</div>
+              <div>F7: コイル ｜ F8: 応用命令 ｜ F9/Shift+F9: 横線/縦線 ｜ Ctrl+F10/Alt+F9: 縦線削除</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ブロック入力モーダル (GX Works2「回路入力」風) -->
+  <div id="cellModal" class="hidden fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-xl shadow-xl border border-slate-300 w-full max-w-sm p-4">
+      <div class="flex items-center justify-between mb-3">
+        <h3 id="modalTitle" class="text-sm font-bold text-slate-800">回路入力</h3>
+        <button onclick="closeCellModal()" class="text-slate-400 hover:text-slate-700 font-bold text-sm">✕</button>
+      </div>
+      <div class="space-y-3">
+        <div id="modalAppRow" class="hidden">
+          <label class="block text-xs font-bold text-slate-600 mb-1">命令</label>
+          <select id="modalAppOp" onchange="onModalAppOpChange()" class="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs font-mono-code bg-slate-50">
+            <option value="OUT_T">タイマ (OUT Txx Kxx)</option>
+            <option value="OUT_C">カウンタ (OUT Cxx Kxx)</option>
+            <option value="SET">SET (保持ON)</option>
+            <option value="RST">RST (リセット)</option>
+            <option value="PLS">PLS (立ち上がり微分)</option>
+            <option value="PLF">PLF (立ち下がり微分)</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">デバイス名 (例: X00, Y04, M0, T0, C0, M8013)</label>
+          <input id="modalDevInput" type="text" placeholder="X00" class="w-full border border-slate-300 rounded px-2.5 py-1.5 text-sm font-mono-code uppercase focus:outline-none focus:ring-2 focus:ring-blue-500">
+        </div>
+        <div id="modalKRow" class="hidden">
+          <label class="block text-xs font-bold text-slate-600 mb-1">設定値 (例: K20 = 2.0秒 / K3 = 3回)</label>
+          <input id="modalKInput" type="text" placeholder="K10" class="w-full border border-slate-300 rounded px-2.5 py-1.5 text-sm font-mono-code uppercase focus:outline-none focus:ring-2 focus:ring-blue-500">
+        </div>
+        <div id="modalErr" class="hidden text-xs text-rose-600 font-semibold"></div>
+      </div>
+      <div class="mt-4 flex justify-end gap-2">
+        <button onclick="closeCellModal()" class="px-3 py-1.5 rounded text-xs font-semibold bg-slate-200 hover:bg-slate-300 text-slate-700">キャンセル</button>
+        <button onclick="confirmCellModal()" class="px-4 py-1.5 rounded text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white">OK (Enter)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 自作ラダー図 保存・読込モーダル（簡素化版） -->
+  <div id="saveModal" class="hidden fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-xl shadow-xl border border-slate-300 w-full max-w-md p-4 flex flex-col gap-3 max-h-[85vh]">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-bold text-slate-800">💾 自作ラダー図の保存・読込</h3>
+        <button onclick="closeSaveModal()" class="text-slate-400 hover:text-slate-700 font-bold text-sm">✕</button>
+      </div>
+
+      <!-- ブラウザ保存フォーム -->
+      <div class="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
+        <div class="text-xs font-bold text-slate-700">名前を付けて保存（同名の場合は自動上書き）</div>
+        <div class="flex gap-2">
+          <input id="saveNameInput" type="text" placeholder="例: 課題4-2 エアロボ" class="flex-1 border border-slate-300 rounded px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500">
+          <button onclick="saveProgramToBrowser()" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold shrink-0">保存する</button>
+        </div>
+        <div id="saveFeedback" class="hidden text-xs font-semibold text-emerald-700"></div>
+      </div>
+
+      <!-- 保存済みリスト（読込・削除のみ） -->
+      <div class="flex-1 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100 min-h-[140px] max-h-[260px]" id="savedProgramList"></div>
+    </div>
+  </div>
+
+  <!-- ニーモニック入出力モーダル -->
+  <div id="mnemonicModal" class="hidden fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-xl shadow-xl border border-slate-300 w-full max-w-lg p-4 flex flex-col gap-3">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-bold text-slate-800">📝 ニーモニック入出力（GX Works2 互換）</h3>
+        <button onclick="closeMnemonicModal()" class="text-slate-400 hover:text-slate-700 font-bold text-sm">✕</button>
+      </div>
+      <p class="text-xs text-slate-600">
+        現在のラダー図がニーモニックに変換されています。ニーモニックを貼り付けて「グリッドへ読み込む」を押すと、ブロック配置ラダー図へ自動で反映されます（ステップ番号付きも可）。
+      </p>
+      <textarea id="mnemonicModalText" rows="12" spellcheck="false" class="w-full font-mono-code text-xs p-2.5 bg-slate-900 text-slate-100 rounded-lg border border-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"></textarea>
+      <div id="mnemonicModalErr" class="hidden text-xs text-rose-600 font-mono-code bg-rose-50 p-2 rounded border border-rose-200"></div>
+      <div class="flex justify-between items-center">
+        <button onclick="copyMnemonicText()" class="px-3 py-1.5 rounded text-xs font-semibold bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700">📋 コピー</button>
+        <div class="flex gap-2">
+          <button onclick="closeMnemonicModal()" class="px-3 py-1.5 rounded text-xs font-semibold bg-slate-200 hover:bg-slate-300 text-slate-700">閉じる</button>
+          <button onclick="importMnemonicToGrid()" class="px-4 py-1.5 rounded text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white">⚡ グリッドへ読み込む</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. I/O 定義（BSK-300FA/S & FX3G-40MR 準拠）
+    // =========================================================================
+    const INPUT_DEFS = [
+      { id: 'X00', term: 'BS1',  name: '押し釦スイッチ1 (緑)' },
+      { id: 'X01', term: 'BS2',  name: '押し釦スイッチ2 (緑)' },
+      { id: 'X02', term: 'BS3',  name: '押し釦スイッチ3 (赤)' },
+      { id: 'X03', term: 'BS4',  name: '押し釦スイッチ4 (赤)' },
+      { id: 'X04', term: 'PHS1', name: '供給コンベア・ワーク検出' },
+      { id: 'X05', term: 'LS1',  name: 'エアロボ前後軸・前進端' },
+      { id: 'X06', term: 'LS2',  name: 'エアロボ前後軸・後退端' },
+      { id: 'X07', term: 'LS3',  name: 'エアロボ上下軸・上昇端' },
+      { id: 'X10', term: 'LS4',  name: 'エアロボ上下軸・下降端' },
+      { id: 'X11', term: 'LS5',  name: 'エアロボハンド・閉 (把持時ON)' },
+      { id: 'X12', term: 'LS6',  name: 'エアロボハンド・開' },
+      { id: 'X13', term: 'PHS2', name: '仕分け左側・色判別 (白でON)' },
+      { id: 'X14', term: 'PHS3', name: '仕分け左側・ワーク検出' },
+      { id: 'X15', term: 'PHS4', name: '押出シリンダ・ワーク検出' },
+      { id: 'X16', term: 'LS7',  name: '押出シリンダ・前進端' },
+      { id: 'X17', term: 'PHS5', name: '仕分け右側・ワーク検出' }
+    ];
+
+    const OUTPUT_DEFS = [
+      { id: 'Y00', term: 'SL1',    name: 'ランプ1 (緑)' },
+      { id: 'Y01', term: 'SL2',    name: 'ランプ2 (緑)' },
+      { id: 'Y02', term: 'SL3',    name: 'ランプ3 (赤)' },
+      { id: 'Y03', term: 'SL4',    name: 'ランプ4 (赤)' },
+      { id: 'Y04', term: 'SOL1',   name: 'エアロボ前後軸 (ON:前進)' },
+      { id: 'Y05', term: 'SOL2',   name: 'エアロボ上下軸 (ON:下降)' },
+      { id: 'Y06', term: 'SOL3',   name: 'エアロボハンド (ON:閉)' },
+      { id: 'Y07', term: 'SOL4',   name: '押出シリンダ (ON:前進)' },
+      { id: 'Y10', term: 'M1正転', name: '供給コンベア駆動 (右→左)' },
+      { id: 'Y11', term: 'M2正転', name: '仕分けコンベア正転 (左→右)' },
+      { id: 'Y12', term: 'M2逆転', name: '仕分けコンベア逆転 (右→左)' }
+    ];
+
+    // =========================================================================
+    // 2. PLC メモリ＆ラダーグリッド状態（11列: 接点10列 + コイル1列）
+    // =========================================================================
+    const GRID_COLS = 11;
+    const INITIAL_ROWS = 14;
+
+    function createEmptyRow() {
+      return {
+        cells: Array.from({ length: GRID_COLS }, () => ({ type: 'EMPTY', dev: '', kVal: null })),
+        vLines: Array.from({ length: GRID_COLS - 1 }, () => false)
+      };
+    }
+
+    const plc = {
+      running: false,
+      firstScan: true,
+      clockMs: 0,
+      X: {},
+      Y: {},
+      M: {},
+      T: {},
+      C: {},
+      prevDev: {},
+      prevPls: {},
+      manualButtons: { X00: false, X01: false, X02: false, X03: false },
+      editGrid: Array.from({ length: INITIAL_ROWS }, createEmptyRow),
+      compiledGrid: Array.from({ length: INITIAL_ROWS }, createEmptyRow),
+      isDirty: false,
+      selR: 0,
+      selC: 0,
+      selEndR: 0,
+      selEndC: 0,
+      isSelecting: false,
+      poweredNodes: []
+    };
+
+    INPUT_DEFS.forEach(d => { plc.X[d.id] = false; });
+    OUTPUT_DEFS.forEach(d => { plc.Y[d.id] = false; });
+
+    // =========================================================================
+    // 3. 物理シミュレーション＆ワークスロット管理
+    // =========================================================================
+    const WORK_SLOTS = {
+      supW: { loc: 'supply', color: 'white', side: 'L', posL: 0.0,  posR: 0.92 },
+      supB: { loc: 'supply', color: 'black', side: 'L', posL: 0.0,  posR: 0.92 },
+      srtW: { loc: 'sort',   color: 'white', side: 'L', posL: 0.06, posR: 0.94 },
+      srtB: { loc: 'sort',   color: 'black', side: 'L', posL: 0.06, posR: 0.94 }
+    };
+
+    const sim = {
+      roboX: 0.0,
+      roboZ: 0.0,
+      handClose: 0.0,
+      pusher: 0.0,
+      sortV: 0.0,
+      dropped: 0,
+      works: [],
+      nextWorkId: 1,
+      boxes: {
+        blue:   { white: 0, black: 0 },
+        yellow: { white: 0, black: 0 },
+        black:  { white: 0, black: 0 }
+      }
+    };
+
+    function setSlotPos(slotKey, side) {
+      const slot = WORK_SLOTS[slotKey];
+      if (!slot) return;
+      slot.side = side;
+      const existing = sim.works.find(w => w.slotKey === slotKey && w.loc === slot.loc);
+      if (existing) existing.pos = (side === 'L') ? slot.posL : slot.posR;
+      updateWorkSlotButtons();
+    }
+
+    function toggleWorkSlot(slotKey) {
+      const slot = WORK_SLOTS[slotKey];
+      if (!slot) return;
+      const idx = sim.works.findIndex(w => w.slotKey === slotKey);
+      if (idx >= 0) {
+        removeWorkMesh(sim.works[idx]);
+        sim.works.splice(idx, 1);
+      } else {
+        const pos = (slot.side === 'L') ? slot.posL : slot.posR;
+        sim.works.push({ id: sim.nextWorkId++, slotKey, color: slot.color, loc: slot.loc, pos, mesh: null });
+      }
+      updateWorkSlotButtons();
+    }
+
+    function updateWorkSlotButtons() {
+      Object.keys(WORK_SLOTS).forEach(key => {
+        const slot = WORK_SLOTS[key];
+        const active = sim.works.some(w => w.slotKey === key);
+        const btn = document.getElementById('wkBtn_' + key);
+        if (btn) {
+          btn.className = active
+            ? 'w-full py-1.5 px-1 rounded border font-bold transition-colors flex items-center justify-center gap-1 bg-blue-600 hover:bg-blue-700 border-blue-700 text-white shadow-sm'
+            : 'w-full py-1.5 px-1 rounded border font-bold transition-colors flex items-center justify-center gap-1 bg-slate-200 hover:bg-slate-300 border-slate-300 text-slate-700';
+        }
+        const btnL = document.getElementById('posBtn_' + key + '_L');
+        const btnR = document.getElementById('posBtn_' + key + '_R');
+        if (btnL && btnR) {
+          btnL.className = slot.side === 'L'
+            ? 'py-0.5 rounded border font-bold bg-blue-100 border-blue-400 text-blue-700'
+            : 'py-0.5 rounded border font-medium bg-slate-50 border-slate-300 text-slate-500 hover:bg-slate-100';
+          btnR.className = slot.side === 'R'
+            ? 'py-0.5 rounded border font-bold bg-blue-100 border-blue-400 text-blue-700'
+            : 'py-0.5 rounded border font-medium bg-slate-50 border-slate-300 text-slate-500 hover:bg-slate-100';
+        }
+      });
+    }
+
+    // =========================================================================
+    // 4. デバイス正規化＆左→右単方向 PLC スキャンエンジン
+    // =========================================================================
+    function normalizeDevice(raw) {
+      if (!raw) return null;
+      const s = raw.trim().toUpperCase();
+      const m = s.match(/^([XYMTC])(\d+)$/);
+      if (!m) return null;
+      const type = m[1];
+      const numStr = m[2];
+      if (type === 'X' || type === 'Y') {
+        if (/[89]/.test(numStr)) return null;
+        return type + parseInt(numStr, 8).toString(8).padStart(2, '0');
+      }
+      return type + parseInt(numStr, 10).toString();
+    }
+
+    function parseKValue(raw) {
+      if (!raw) return null;
+      const s = raw.trim().toUpperCase();
+      const m = s.match(/^K?(\d+)$/);
+      return m ? parseInt(m[1], 10) : null;
+    }
+
+    function readDevice(dev) {
+      if (!dev) return false;
+      const t = dev[0];
+      if (t === 'X') return !!plc.X[dev];
+      if (t === 'Y') return !!plc.Y[dev];
+      if (t === 'M') return !!plc.M[dev];
+      if (t === 'T') return plc.T[dev] ? !!plc.T[dev].contact : false;
+      if (t === 'C') return plc.C[dev] ? !!plc.C[dev].contact : false;
+      return false;
+    }
+
+    function evalCellConduct(cell) {
+      if (cell.type === 'HLINE') return true;
+      if (cell.type === 'NO') return readDevice(cell.dev);
+      if (cell.type === 'NC') return !readDevice(cell.dev);
+      if (cell.type === 'UP') return readDevice(cell.dev) && !plc.prevDev[cell.dev];
+      if (cell.type === 'DN') return !readDevice(cell.dev) && !!plc.prevDev[cell.dev];
+      return false;
+    }
+
+    function executePlcScan(dtMs) {
+      const grid = plc.compiledGrid;
+      const R = grid.length;
+
+      for (const k in plc.T) plc.T[k].coil = false;
+
+      plc.clockMs = (plc.clockMs || 0) + dtMs;
+      plc.M['M8000'] = true;
+      plc.M['M8001'] = false;
+      plc.M['M8002'] = !!plc.firstScan;
+      plc.firstScan = false;
+      plc.M['M8011'] = (plc.clockMs % 20) < 10;
+      plc.M['M8012'] = (plc.clockMs % 200) < 100;
+      plc.M['M8013'] = (plc.clockMs % 2000) < 1000;
+
+      plc.poweredNodes = Array.from({ length: R }, () => Array(GRID_COLS + 1).fill(false));
+
+      let rStart = 0;
+      while (rStart < R) {
+        let rEnd = rStart;
+        while (rEnd < R - 1 && grid[rEnd].vLines.some(v => v)) rEnd++;
+
+        for (let r = rStart; r <= rEnd; r++) {
+          if (grid[r].cells.some(cell => cell.type !== 'EMPTY')) plc.poweredNodes[r][0] = true;
+        }
+
+        // 左→右の単方向評価
+        for (let c = 0; c < GRID_COLS - 1; c++) {
+          for (let r = rStart; r <= rEnd; r++) {
+            if (plc.poweredNodes[r][c] && evalCellConduct(grid[r].cells[c])) {
+              plc.poweredNodes[r][c + 1] = true;
+            }
+          }
+          let changed = true;
+          while (changed) {
+            changed = false;
+            for (let r = rStart; r < rEnd; r++) {
+              if (grid[r].vLines[c]) {
+                if (plc.poweredNodes[r][c + 1] && !plc.poweredNodes[r + 1][c + 1]) {
+                  plc.poweredNodes[r + 1][c + 1] = true;
+                  changed = true;
+                } else if (plc.poweredNodes[r + 1][c + 1] && !plc.poweredNodes[r][c + 1]) {
+                  plc.poweredNodes[r][c + 1] = true;
+                  changed = true;
+                }
+              }
+            }
+          }
+        }
+
+        for (let r = rStart; r <= rEnd; r++) {
+          const outCell = grid[r].cells[GRID_COLS - 1];
+          const powerIn = plc.poweredNodes[r][GRID_COLS - 1];
+          if (outCell.type === 'EMPTY') continue;
+
+          const dev = outCell.dev;
+          if (outCell.type === 'OUT') {
+            if (dev.startsWith('Y')) plc.Y[dev] = powerIn;
+            else if (dev.startsWith('M')) plc.M[dev] = powerIn;
+          } else if (outCell.type === 'OUT_T') {
+            if (!plc.T[dev]) plc.T[dev] = { preset: (outCell.kVal ?? 10), current: 0, coil: false, contact: false, accMs: 0 };
+            const tObj = plc.T[dev];
+            tObj.preset = (outCell.kVal ?? 10);
+            tObj.coil = powerIn;
+            if (powerIn) {
+              tObj.accMs += dtMs;
+              while (tObj.accMs >= 100) {
+                tObj.accMs -= 100;
+                if (tObj.current < tObj.preset) tObj.current++;
+              }
+              if (tObj.current >= tObj.preset) tObj.contact = true;
+            } else {
+              tObj.current = 0; tObj.accMs = 0; tObj.contact = false;
+            }
+          } else if (outCell.type === 'OUT_C') {
+            if (!plc.C[dev]) plc.C[dev] = { preset: (outCell.kVal ?? 1), current: 0, prevCoil: false, contact: false };
+            const cObj = plc.C[dev];
+            cObj.preset = (outCell.kVal ?? 1);
+            if (powerIn && !cObj.prevCoil) {
+              if (cObj.current < cObj.preset) cObj.current++;
+              if (cObj.current >= cObj.preset) cObj.contact = true;
+            }
+            cObj.prevCoil = powerIn;
+          } else if (outCell.type === 'SET') {
+            if (powerIn) {
+              if (dev.startsWith('Y')) plc.Y[dev] = true;
+              else if (dev.startsWith('M')) plc.M[dev] = true;
+            }
+          } else if (outCell.type === 'RST') {
+            if (powerIn) {
+              if (dev.startsWith('Y')) plc.Y[dev] = false;
+              else if (dev.startsWith('M')) plc.M[dev] = false;
+              else if (dev.startsWith('T') && plc.T[dev]) { plc.T[dev].current = 0; plc.T[dev].accMs = 0; plc.T[dev].contact = false; }
+              else if (dev.startsWith('C') && plc.C[dev]) { plc.C[dev].current = 0; plc.C[dev].contact = false; }
+            }
+          } else if (outCell.type === 'PLS') {
+            const key = 'PLS_' + r;
+            const prev = !!plc.prevPls[key];
+            const out = powerIn && !prev;
+            plc.prevPls[key] = powerIn;
+            if (dev.startsWith('M')) plc.M[dev] = out;
+            else if (dev.startsWith('Y')) plc.Y[dev] = out;
+          } else if (outCell.type === 'PLF') {
+            const key = 'PLF_' + r;
+            const prev = !!plc.prevPls[key];
+            const out = !powerIn && prev;
+            plc.prevPls[key] = powerIn;
+            if (dev.startsWith('M')) plc.M[dev] = out;
+            else if (dev.startsWith('Y')) plc.Y[dev] = out;
+          }
+        }
+        rStart = rEnd + 1;
+      }
+
+      INPUT_DEFS.forEach(d => { plc.prevDev[d.id] = !!plc.X[d.id]; });
+      OUTPUT_DEFS.forEach(d => { plc.prevDev[d.id] = !!plc.Y[d.id]; });
+      for (const k in plc.M) plc.prevDev[k] = !!plc.M[k];
+      for (const k in plc.T) plc.prevDev[k] = !!plc.T[k].contact;
+      for (const k in plc.C) plc.prevDev[k] = !!plc.C[k].contact;
+    }
+
+    // =========================================================================
+    // 5. センサ更新＆物理シミュレーション（エア供給・衝突安全停止は常時ON）
+    // =========================================================================
+    function updateSensorInputs() {
+      plc.X['X00'] = plc.manualButtons.X00;
+      plc.X['X01'] = plc.manualButtons.X01;
+      plc.X['X02'] = plc.manualButtons.X02;
+      plc.X['X03'] = plc.manualButtons.X03;
+
+      plc.X['X04'] = sim.works.some(w => w.loc === 'supply' && w.pos <= 0.08);
+      plc.X['X05'] = sim.roboX >= 0.98;
+      plc.X['X06'] = sim.roboX <= 0.02;
+      plc.X['X07'] = sim.roboZ <= 0.02;
+      plc.X['X10'] = sim.roboZ >= 0.98;
+
+      const heldWork = sim.works.find(w => w.loc === 'hand');
+      plc.X['X11'] = (sim.handClose >= 0.95) && !!heldWork;
+      plc.X['X12'] = sim.handClose <= 0.05;
+
+      const leftWork = sim.works.find(w => w.loc === 'sort' && w.pos >= 0.0 && w.pos <= 0.13);
+      plc.X['X14'] = !!leftWork;
+      plc.X['X13'] = !!leftWork && leftWork.color === 'white';
+
+      plc.X['X15'] = sim.works.some(w => w.loc === 'sort' && w.pos >= 0.46 && w.pos <= 0.58);
+      plc.X['X16'] = sim.pusher >= 0.96;
+      plc.X['X17'] = sim.works.some(w => w.loc === 'sort' && w.pos >= 0.88 && w.pos <= 1.02);
+    }
+
+    function updatePhysics(dtSec) {
+      const sol1 = !!plc.Y['Y04'];
+      const sol2 = !!plc.Y['Y05'];
+      const sol3 = !!plc.Y['Y06'];
+      const sol4 = !!plc.Y['Y07'];
+      const m1   = !!plc.Y['Y10'];
+      const m2F  = !!plc.Y['Y11'];
+      const m2R  = !!plc.Y['Y12'];
+
+      // 衝突安全停止（常時ON）
+      const wantsMoveX = (sol1 && sim.roboX < 0.999) || (!sol1 && sim.roboX > 0.001);
+      const atTop = sim.roboZ <= 0.025;
+      if (wantsMoveX && !atTop) {
+        showAlert('安全停止：上下軸が上昇端(LS3)にないため前後軸の移動をブロックしました。');
+      }
+
+      const speedX = 1.6 * dtSec;
+      if (atTop) {
+        if (sol1) sim.roboX = Math.min(1.0, sim.roboX + speedX);
+        else      sim.roboX = Math.max(0.0, sim.roboX - speedX);
+      }
+
+      const speedZ = 2.0 * dtSec;
+      if (sol2) sim.roboZ = Math.min(1.0, sim.roboZ + speedZ);
+      else      sim.roboZ = Math.max(0.0, sim.roboZ - speedZ);
+
+      const speedH = 4.0 * dtSec;
+      if (sol3) sim.handClose = Math.min(1.0, sim.handClose + speedH);
+      else      sim.handClose = Math.max(0.0, sim.handClose - speedH);
+
+      const speedP = 3.0 * dtSec;
+      if (sol4) sim.pusher = Math.min(1.0, sim.pusher + speedP);
+      else      sim.pusher = Math.max(0.0, sim.pusher - speedP);
+
+      // 把持・開放
+      let heldWork = sim.works.find(w => w.loc === 'hand');
+      if (sol3 && sim.handClose > 0.8 && !heldWork && sim.roboZ > 0.92) {
+        if (sim.roboX < 0.08) {
+          const target = sim.works.find(w => w.loc === 'supply' && w.pos <= 0.12);
+          if (target) target.loc = 'hand';
+        } else if (sim.roboX > 0.92) {
+          const target = sim.works.find(w => w.loc === 'sort' && w.pos <= 0.14);
+          if (target) target.loc = 'hand';
+        }
+      } else if (!sol3 && sim.handClose < 0.3 && heldWork) {
+        const isDown = sim.roboZ > 0.9;
+        if (isDown && sim.roboX > 0.9) {
+          heldWork.loc = 'sort';
+          heldWork.pos = 0.06;
+        } else if (isDown && sim.roboX < 0.08) {
+          heldWork.loc = 'supply';
+          heldWork.pos = 0.0;
+        } else {
+          removeWorkMesh(heldWork);
+          sim.works = sim.works.filter(w => w !== heldWork);
+          sim.dropped++;
+          showAlert('ワーク落下：下降端(LS4)かつコンベア上でない位置でハンドを開放しました！（落下: ' + sim.dropped + '個）');
+        }
+      }
+
+      // 供給コンベア
+      if (m1) {
+        sim.works.forEach(w => {
+          if (w.loc === 'supply') w.pos = Math.max(0.0, w.pos - 0.38 * dtSec);
+        });
+      }
+
+      // 仕分けコンベア（出力競合検出＋惰行モデル）
+      if (m2F && m2R) {
+        showAlert('出力競合：仕分けコンベアの正転(Y11)と逆転(Y12)が同時にONです。停止しています。');
+      }
+      const sortTarget = (m2F && !m2R) ? 1 : (!m2F && m2R) ? -1 : 0;
+      sim.sortV = sim.sortV + (sortTarget - sim.sortV) * Math.min(1, dtSec / 0.08);
+      if (sortTarget === 0 && Math.abs(sim.sortV) < 0.02) sim.sortV = 0;
+
+      if (sim.sortV !== 0) {
+        for (let i = sim.works.length - 1; i >= 0; i--) {
+          const w = sim.works[i];
+          if (w.loc === 'sort') {
+            w.pos += sim.sortV * 0.25 * dtSec;
+            if (w.pos > 1.03) {
+              sim.boxes.blue[w.color]++;
+              removeWorkMesh(w);
+              sim.works.splice(i, 1);
+            } else if (w.pos < -0.04) {
+              sim.boxes.black[w.color]++;
+              removeWorkMesh(w);
+              sim.works.splice(i, 1);
+            }
+          }
+        }
+      }
+
+      // 押出シリンダ
+      if (sim.pusher > 0.65) {
+        for (let i = sim.works.length - 1; i >= 0; i--) {
+          const w = sim.works[i];
+          if (w.loc === 'sort' && w.pos >= 0.44 && w.pos <= 0.60) {
+            sim.boxes.yellow[w.color]++;
+            removeWorkMesh(w);
+            sim.works.splice(i, 1);
+          }
+        }
+      }
+    }
+
+    // =========================================================================
+    // 6. Three.js 3D ビュー（ベルトスクロール模様＋M1/M2点灯のみ＋3Dボタン位置固定）
+    // =========================================================================
+    let scene, camera, renderer;
+    let camYaw = 0.52, camPitch = 0.62, camDist = 11.4;
+    let isDragging = false, prevMouse = { x: 0, y: 0 };
+
+    const meshes = {
+      roboXGroup: null,
+      roboZGroup: null,
+      jawLeft: null,
+      jawRight: null,
+      pusherRod: null,
+      leds: {},
+      solLeds: {},
+      panelLamps: {},
+      panelBtns: {},
+      m1Body: null,
+      m2Body: null,
+      supBeltTex: null,
+      sortBeltTex: null
+    };
+
+    function createBeltTexture(bgHex, stripeHex, repeatX) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 128;
+      canvas.height = 64;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = bgHex;
+      ctx.fillRect(0, 0, 128, 64);
+
+      ctx.fillStyle = stripeHex;
+      ctx.fillRect(0, 0, 14, 64);
+      ctx.fillRect(64, 0, 14, 64);
+
+      ctx.fillStyle = 'rgba(255,255,255,0.22)';
+      ctx.fillRect(32, 26, 10, 12);
+      ctx.fillRect(96, 26, 10, 12);
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(repeatX, 1);
+      return tex;
+    }
+
+    function initThree() {
+      const container = document.getElementById('threeContainer');
+      scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x1e293b);
+
+      camera = new THREE.PerspectiveCamera(40, container.clientWidth / container.clientHeight, 0.1, 100);
+      updateCameraPos();
+
+      renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setSize(container.clientWidth, container.clientHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      scene.add(new THREE.AmbientLight(0xffffff, 0.72));
+      const dirLight = new THREE.DirectionalLight(0xffffff, 0.7);
+      dirLight.position.set(6, 12, 8);
+      scene.add(dirLight);
+      container.appendChild(renderer.domElement);
+
+      // ベースプレート
+      const base = new THREE.Mesh(
+        new THREE.BoxGeometry(9.2, 0.4, 6.2),
+        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.6 })
+      );
+      base.position.set(0, -0.2, 0);
+      scene.add(base);
+
+      // --- 供給コンベア (M1) ---
+      const supFrame = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.5, 0.9), new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.3, roughness: 0.5 }));
+      supFrame.position.set(-1.7, 0.25, -0.6);
+      scene.add(supFrame);
+
+      meshes.supBeltTex = createBeltTexture('#1e293b', '#475569', 6);
+      const supBelt = new THREE.Mesh(
+        new THREE.BoxGeometry(3.0, 0.08, 0.72),
+        new THREE.MeshStandardMaterial({ map: meshes.supBeltTex, roughness: 0.85 })
+      );
+      supBelt.position.set(-1.7, 0.52, -0.6);
+      scene.add(supBelt);
+
+      const stopper = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.4, 0.9), new THREE.MeshStandardMaterial({ color: 0x94a3b8 }));
+      stopper.position.set(-3.3, 0.5, -0.6);
+      scene.add(stopper);
+
+      // M1 モータ（黒線・回転なし、駆動中のみ点灯）
+      meshes.m1Body = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.32, 0.32, 0.45, 20),
+        new THREE.MeshStandardMaterial({ color: 0x94a3b8, emissive: 0x000000 })
+      );
+      meshes.m1Body.position.set(0.15, 0.35, -1.1);
+      scene.add(meshes.m1Body);
+
+      // --- 仕分けコンベア (M2) ---
+      const sortFrame = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.5, 1.0), new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.3, roughness: 0.5 }));
+      sortFrame.position.set(0, 0.25, 1.1);
+      scene.add(sortFrame);
+
+      meshes.sortBeltTex = createBeltTexture('#166534', '#22c55e', 12);
+      const sortBelt = new THREE.Mesh(
+        new THREE.BoxGeometry(6.4, 0.08, 0.82),
+        new THREE.MeshStandardMaterial({ map: meshes.sortBeltTex, roughness: 0.85 })
+      );
+      sortBelt.position.set(0, 0.52, 1.1);
+      scene.add(sortBelt);
+
+      // M2 モータ（黒線・回転なし、駆動中のみ点灯）
+      meshes.m2Body = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.35, 0.35, 0.45, 20),
+        new THREE.MeshStandardMaterial({ color: 0x94a3b8, emissive: 0x000000 })
+      );
+      meshes.m2Body.position.set(2.8, 0.35, 0.25);
+      scene.add(meshes.m2Body);
+
+      // 仕分け箱 3つ
+      const boxBlack = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.55, 1.0), new THREE.MeshStandardMaterial({ color: 0x0f172a }));
+      boxBlack.position.set(-3.85, 0.28, 1.1);
+      scene.add(boxBlack);
+
+      const boxBlue = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.55, 1.0), new THREE.MeshStandardMaterial({ color: 0x2563eb }));
+      boxBlue.position.set(3.85, 0.28, 1.1);
+      scene.add(boxBlue);
+
+      const boxYellow = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.5, 0.95), new THREE.MeshStandardMaterial({ color: 0xeab308 }));
+      boxYellow.position.set(0.1, 0.25, 2.25);
+      scene.add(boxYellow);
+
+      // 押し出しシリンダ
+      const pushBody = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 1.7, 16), new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.5, roughness: 0.3 }));
+      pushBody.rotation.x = Math.PI / 2;
+      pushBody.position.set(0.1, 0.65, -0.75);
+      scene.add(pushBody);
+
+      meshes.pusherRod = new THREE.Group();
+      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 1.0, 12), new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.7 }));
+      rod.rotation.x = Math.PI / 2;
+      rod.position.set(0, 0, 0.4);
+      const pusherTip = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.32, 0.15), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
+      pusherTip.position.set(0, 0, 0.92);
+      meshes.pusherRod.add(rod, pusherTip);
+      meshes.pusherRod.position.set(0.1, 0.68, -0.45);
+      scene.add(meshes.pusherRod);
+
+      // 電磁弁マニホールド
+      const manifold = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.35, 1.0), new THREE.MeshStandardMaterial({ color: 0xdbeafe, roughness: 0.4 }));
+      manifold.position.set(-1.6, 0.18, -2.1);
+      scene.add(manifold);
+      ['Y04', 'Y05', 'Y06', 'Y07'].forEach((y, idx) => {
+        const led = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, 0.22), new THREE.MeshStandardMaterial({ color: 0x94a3b8, emissive: 0x000000 }));
+        led.position.set(-2.05 + idx * 0.3, 0.4, -2.1);
+        scene.add(led);
+        meshes.solLeds[y] = led;
+      });
+
+      // 3D 盤面ランプ (SL1〜SL4) & ボタン (BS1〜BS4: Y位置固定)
+      ['Y00', 'Y01', 'Y02', 'Y03'].forEach((y, i) => {
+        const isGreen = i < 2;
+        const m = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.16, 0.16, 0.14, 16),
+          new THREE.MeshStandardMaterial({ color: isGreen ? 0x14532d : 0x7f1d1d, emissive: 0x000000 })
+        );
+        m.position.set(1.25 + i * 0.42, 0.08, 2.35);
+        scene.add(m);
+        meshes.panelLamps[y] = m;
+      });
+
+      ['X00', 'X01', 'X02', 'X03'].forEach((x, i) => {
+        const isGreen = i < 2;
+        const m = new THREE.Mesh(
+          new THREE.BoxGeometry(0.28, 0.16, 0.24),
+          new THREE.MeshStandardMaterial({ color: isGreen ? 0x16a34a : 0xdc2626, emissive: 0x000000 })
+        );
+        m.position.set(2.95 + i * 0.38, 0.09, 2.35);
+        scene.add(m);
+        meshes.panelBtns[x] = m;
+      });
+
+      // 2軸エアロボ
+      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 3.2, 20), new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.6, roughness: 0.3 }));
+      pillar.position.set(-2.9, 1.6, -2.1);
+      scene.add(pillar);
+
+      const xRail = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.45, 2.2), new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.4, roughness: 0.4 }));
+      xRail.position.set(-2.9, 2.95, -1.35);
+      scene.add(xRail);
+
+      meshes.roboXGroup = new THREE.Group();
+      meshes.roboXGroup.position.set(-2.9, 2.95, -0.6);
+
+      const zBody = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.1, 0.45), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.3 }));
+      zBody.position.set(0, -0.25, 0);
+      meshes.roboXGroup.add(zBody);
+
+      meshes.roboZGroup = new THREE.Group();
+      meshes.roboZGroup.position.set(0, -0.8, 0);
+
+      const zRod = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.8, 12), new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.7 }));
+      zRod.position.set(0, 0.2, 0);
+
+      const handBase = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.32, 0.36), new THREE.MeshStandardMaterial({ color: 0x2563eb }));
+      handBase.position.set(0, -0.2, 0);
+
+      meshes.jawLeft = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.42, 0.24), new THREE.MeshStandardMaterial({ color: 0x0f172a }));
+      meshes.jawLeft.position.set(-0.24, -0.52, 0);
+
+      meshes.jawRight = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.42, 0.24), new THREE.MeshStandardMaterial({ color: 0x0f172a }));
+      meshes.jawRight.position.set(0.24, -0.52, 0);
+
+      meshes.roboZGroup.add(zRod, handBase, meshes.jawLeft, meshes.jawRight);
+      meshes.roboXGroup.add(meshes.roboZGroup);
+      scene.add(meshes.roboXGroup);
+
+      // センサLED群
+      const addLed = (id, x, y, z) => {
+        const m = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 12), new THREE.MeshStandardMaterial({ color: 0x475569, emissive: 0x000000 }));
+        m.position.set(x, y, z);
+        scene.add(m);
+        meshes.leds[id] = m;
+      };
+      addLed('X04', -2.9, 0.65, -0.1);
+      addLed('X14', -2.9, 0.65, 1.65);
+      addLed('X13', -2.55, 0.65, 1.65);
+      addLed('X15', 0.1, 0.65, 0.55);
+      addLed('X16', 0.45, 0.72, -0.4);
+      addLed('X17', 2.85, 0.65, 1.65);
+
+      const dom = renderer.domElement;
+      dom.addEventListener('mousedown', (e) => { isDragging = true; prevMouse = { x: e.clientX, y: e.clientY }; });
+      window.addEventListener('mouseup', () => { isDragging = false; });
+      window.addEventListener('mousemove', (e) => {
+        if (!isDragging) return;
+        camYaw -= (e.clientX - prevMouse.x) * 0.008;
+        camPitch = Math.max(0.15, Math.min(1.48, camPitch + (e.clientY - prevMouse.y) * 0.008));
+        prevMouse = { x: e.clientX, y: e.clientY };
+        updateCameraPos();
+      });
+      dom.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        camDist = Math.max(6, Math.min(20, camDist + e.deltaY * 0.008));
+        updateCameraPos();
+      }, { passive: false });
+
+      window.addEventListener('resize', () => {
+        if (!renderer || !container) return;
+        const w = container.clientWidth, h = container.clientHeight;
+        if (w > 0 && h > 0) {
+          camera.aspect = w / h;
+          camera.updateProjectionMatrix();
+          renderer.setSize(w, h);
+        }
+      });
+    }
+
+    function updateCameraPos() {
+      const x = camDist * Math.cos(camPitch) * Math.sin(camYaw);
+      const y = camDist * Math.sin(camPitch) + 0.8;
+      const z = camDist * Math.cos(camPitch) * Math.cos(camYaw);
+      camera.position.set(x, y, z);
+      camera.lookAt(0, 0.55, 0.3);
+    }
+
+    function setCameraView(mode) {
+      if (mode === 'iso') { camYaw = 0.52; camPitch = 0.62; camDist = 11.4; }
+      else if (mode === 'top') { camYaw = 0.0; camPitch = 1.48; camDist = 11.0; }
+      else if (mode === 'front') { camYaw = 0.0; camPitch = 0.28; camDist = 11.5; }
+      updateCameraPos();
+    }
+
+    function createWorkMesh(color) {
+      const mat = new THREE.MeshStandardMaterial({ color: color === 'white' ? 0xf8fafc : 0x1e293b, roughness: 0.4 });
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.46, 0.46), mat);
+      scene.add(mesh);
+      return mesh;
+    }
+
+    function removeWorkMesh(w) {
+      if (w.mesh && scene) {
+        scene.remove(w.mesh);
+        w.mesh.geometry.dispose();
+        w.mesh.material.dispose();
+        w.mesh = null;
+      }
+    }
+
+    function updateThreeScene(dtSec) {
+      if (!renderer) return;
+
+      const roboZPos = -0.6 + sim.roboX * 1.7;
+      meshes.roboXGroup.position.z = roboZPos;
+      meshes.roboZGroup.position.y = -0.8 - sim.roboZ * 0.92;
+
+      const jawShift = sim.handClose * 0.07;
+      meshes.jawLeft.position.x = -0.24 + jawShift;
+      meshes.jawRight.position.x = 0.24 - jawShift;
+      meshes.pusherRod.position.z = -0.45 + sim.pusher * 0.9;
+
+      // 供給コンベア(M1)：ベルトスクロール＋モータ点灯のみ（回転なし）
+      const m1On = !!plc.Y['Y10'];
+      meshes.m1Body.material.color.setHex(m1On ? 0x4ade80 : 0x94a3b8);
+      meshes.m1Body.material.emissive.setHex(m1On ? 0x16a34a : 0x000000);
+      if (m1On) {
+        meshes.supBeltTex.offset.x += 2.2 * dtSec;
+      }
+
+      // 仕分けコンベア(M2)：ベルトスクロール＋モータ点灯のみ（回転なし）
+      const m2F = !!plc.Y['Y11'] && !plc.Y['Y12'];
+      const m2R = !plc.Y['Y11'] && !!plc.Y['Y12'];
+      meshes.m2Body.material.color.setHex(m2F ? 0x4ade80 : (m2R ? 0xfbbf24 : 0x94a3b8));
+      meshes.m2Body.material.emissive.setHex(m2F ? 0x16a34a : (m2R ? 0xd97706 : 0x000000));
+      if (Math.abs(sim.sortV) > 0.01) {
+        meshes.sortBeltTex.offset.x -= sim.sortV * 2.8 * dtSec;
+      }
+
+      ['Y04', 'Y05', 'Y06', 'Y07'].forEach(y => {
+        const m = meshes.solLeds[y];
+        if (m) {
+          m.material.color.setHex(plc.Y[y] ? 0x3b82f6 : 0x94a3b8);
+          m.material.emissive.setHex(plc.Y[y] ? 0x1d4ed8 : 0x000000);
+        }
+      });
+
+      ['Y00', 'Y01', 'Y02', 'Y03'].forEach((y, i) => {
+        const m = meshes.panelLamps[y];
+        const on = !!plc.Y[y];
+        const isGreen = i < 2;
+        if (m) {
+          m.material.color.setHex(on ? (isGreen ? 0x4ade80 : 0xf87171) : (isGreen ? 0x14532d : 0x7f1d1d));
+          m.material.emissive.setHex(on ? (isGreen ? 0x22c55e : 0xef4444) : 0x000000);
+        }
+      });
+
+      // 3D 盤面ボタン：Y位置を下げず固定のまま、発光のみで表現
+      ['X00', 'X01', 'X02', 'X03'].forEach((x, i) => {
+        const m = meshes.panelBtns[x];
+        const on = !!plc.X[x];
+        const isGreen = i < 2;
+        if (m) {
+          m.position.y = 0.09;
+          m.material.color.setHex(on ? (isGreen ? 0x4ade80 : 0xf87171) : (isGreen ? 0x16a34a : 0xdc2626));
+          m.material.emissive.setHex(on ? (isGreen ? 0x22c55e : 0xef4444) : 0x000000);
+        }
+      });
+
+      Object.keys(meshes.leds).forEach(id => {
+        const m = meshes.leds[id];
+        const on = !!plc.X[id];
+        m.material.color.setHex(on ? 0xef4444 : 0x475569);
+        m.material.emissive.setHex(on ? 0xdc2626 : 0x000000);
+      });
+
+      sim.works.forEach(w => {
+        if (!w.mesh) w.mesh = createWorkMesh(w.color);
+        if (w.loc === 'supply') w.mesh.position.set(-2.9 + w.pos * 2.5, 0.79, -0.6);
+        else if (w.loc === 'sort') w.mesh.position.set(-3.1 + w.pos * 6.0, 0.79, 1.1);
+        else if (w.loc === 'hand') {
+          const hy = 2.95 + meshes.roboZGroup.position.y - 0.52;
+          w.mesh.position.set(-2.9, hy, roboZPos);
+        }
+      });
+
+      renderer.render(scene, camera);
+    }
+
+    // =========================================================================
+    // 7. GX Works2風 ブロック配置式ラダーエディタ UI
+    // =========================================================================
+    let modalMode = 'NO';
+
+    function renderLadderGrid() {
+      const wrap = document.getElementById('ladderGridWrap');
+      const grid = plc.editGrid;
+      const isRun = plc.running && !plc.isDirty;
+
+      let html = '<div class="font-mono-code text-[11px]">';
+      for (let r = 0; r < grid.length; r++) {
+        const row = grid[r];
+        const rowCls = plc.isDirty ? 'ladder-row-uncompiled' : 'ladder-row-compiled';
+        const railOn = isRun && plc.poweredNodes[r] && plc.poweredNodes[r][0];
+
+        html += `<div class="flex items-stretch ${rowCls}">`;
+        html += `<div class="w-7 shrink-0 flex items-center justify-center text-[10px] text-slate-400 border-r-[3px] ${railOn ? 'border-blue-600' : 'border-slate-700'} bg-slate-50">${r}</div>`;
+
+        for (let c = 0; c < GRID_COLS; c++) {
+          const cell = row.cells[c];
+          const isSel = (r === plc.selR && c === plc.selC);
+          const rMin = Math.min(plc.selR, plc.selEndR);
+          const rMax = Math.max(plc.selR, plc.selEndR);
+          const cMin = Math.min(plc.selC, plc.selEndC);
+          const cMax = Math.max(plc.selC, plc.selEndC);
+          const inRange = (r >= rMin && r <= rMax && c >= cMin && c <= cMax);
+          const hasMulti = (rMin !== rMax || cMin !== cMax);
+          const pLeft = isRun && plc.poweredNodes[r] && plc.poweredNodes[r][c];
+          const pRight = isRun && plc.poweredNodes[r] && plc.poweredNodes[r][c + 1];
+          const vLineOn = (c < GRID_COLS - 1) && row.vLines[c];
+
+          html += `<div onmousedown="onCellMouseDown(event,${r},${c})" onmouseenter="onCellMouseEnter(${r},${c})" ondblclick="onCellDblClick(${r},${c})" class="ladder-cell flex-1 min-w-[52px] ${isSel ? 'selected' : (inRange && hasMulti ? 'in-range' : '')}">`;
+          html += renderCellSvg(cell, pLeft, pRight, isRun);
+          if (vLineOn) {
+            const vColor = pRight ? '#2563eb' : '#334155';
+            html += `<div style="position:absolute; right:-1px; top:22px; height:44px; width:${pRight ? 3 : 2}px; background:${vColor}; z-index:4; pointer-events:none;"></div>`;
+          }
+          html += '</div>';
+        }
+
+        html += `<div class="w-2 shrink-0 border-l-[3px] border-slate-700 bg-slate-50"></div></div>`;
+      }
+
+      html += `
+        <div class="flex items-center bg-slate-50 border-t border-slate-300 h-8">
+          <div class="w-7 shrink-0 text-center text-[10px] text-slate-400 border-r-[3px] border-slate-700 h-full flex items-center justify-center">END</div>
+          <div class="flex-1 flex items-center px-2">
+            <div class="flex-1 h-[2px] bg-slate-600"></div>
+            <div class="px-3 py-0.5 bg-slate-200 border border-slate-600 rounded text-[10px] font-bold text-slate-800 mx-1">END</div>
+            <div class="w-6 h-[2px] bg-slate-600"></div>
+          </div>
+          <div class="w-2 shrink-0 border-l-[3px] border-slate-700 h-full"></div>
+        </div>
+      </div>`;
+      wrap.innerHTML = html;
+    }
+
+    function renderCellSvg(cell, pLeft, pRight, isRun) {
+      const ON = '#2563eb';
+      const OFF = '#334155';
+      const w = 100, h = 44, mid = 22;
+
+      if (cell.type === 'EMPTY') return '';
+
+      if (cell.type === 'HLINE') {
+        const col = (pLeft && pRight) ? ON : OFF;
+        const sw = (pLeft && pRight) ? 2.8 : 1.6;
+        return `<svg viewBox="0 0 ${w} ${h}" class="w-full h-full block"><line x1="0" y1="${mid}" x2="${w}" y2="${mid}" stroke="${col}" stroke-width="${sw}"/></svg>`;
+      }
+
+      if (cell.type === 'NO' || cell.type === 'NC' || cell.type === 'UP' || cell.type === 'DN') {
+        const cond = isRun && evalCellConduct(cell);
+        const active = pLeft && cond;
+        const lCol = pLeft ? ON : OFF;
+        const rCol = active ? ON : OFF;
+        let sym = '';
+        if (cell.type === 'NC') sym = `<line x1="40" y1="31" x2="60" y2="13" stroke="${rCol}" stroke-width="2"/>`;
+        else if (cell.type === 'UP') sym = `<text x="50" y="26" font-size="13" text-anchor="middle" fill="${rCol}" font-weight="bold">↑</text>`;
+        else if (cell.type === 'DN') sym = `<text x="50" y="26" font-size="13" text-anchor="middle" fill="${rCol}" font-weight="bold">↓</text>`;
+
+        return `
+          <svg viewBox="0 0 ${w} ${h}" class="w-full h-full block">
+            <line x1="0" y1="${mid}" x2="36" y2="${mid}" stroke="${lCol}" stroke-width="${pLeft ? 2.5 : 1.6}"/>
+            <line x1="64" y1="${mid}" x2="${w}" y2="${mid}" stroke="${rCol}" stroke-width="${active ? 2.5 : 1.6}"/>
+            ${cond ? `<rect x="36" y="12" width="28" height="20" rx="2" fill="#dbeafe"/>` : ''}
+            <line x1="36" y1="12" x2="36" y2="32" stroke="${rCol}" stroke-width="2.2"/>
+            <line x1="64" y1="12" x2="64" y2="32" stroke="${rCol}" stroke-width="2.2"/>
+            ${sym}
+            <text x="50" y="10" font-size="11" text-anchor="middle" fill="${cond ? ON : '#0f172a'}" font-weight="bold">${cell.dev}</text>
+          </svg>`;
+      }
+
+      const active = pLeft;
+      const col = active ? ON : OFF;
+      const dev = cell.dev;
+
+      if (cell.type === 'OUT' || cell.type === 'OUT_T' || cell.type === 'OUT_C') {
+        const devOn = isRun && (
+          cell.type === 'OUT_T' ? (plc.T[dev] && plc.T[dev].coil) :
+          cell.type === 'OUT_C' ? (plc.C[dev] && plc.C[dev].contact) :
+          readDevice(dev)
+        );
+        const cCol = devOn ? ON : OFF;
+        let label = dev + (cell.kVal !== null ? ' K' + cell.kVal : '');
+        let curText = '';
+        if (cell.type === 'OUT_T' && plc.T[dev]) curText = '現:' + plc.T[dev].current;
+        if (cell.type === 'OUT_C' && plc.C[dev]) curText = '現:' + plc.C[dev].current;
+
+        return `
+          <svg viewBox="0 0 ${w} ${h}" class="w-full h-full block">
+            <line x1="0" y1="${mid}" x2="8" y2="${mid}" stroke="${col}" stroke-width="${active ? 2.5 : 1.6}"/>
+            <line x1="92" y1="${mid}" x2="${w}" y2="${mid}" stroke="${col}" stroke-width="${active ? 2.5 : 1.6}"/>
+            ${devOn ? `<rect x="8" y="10" width="84" height="24" rx="12" fill="#dbeafe"/>` : ''}
+            <path d="M 14 11 Q 5 22 14 33" fill="none" stroke="${cCol}" stroke-width="2.2"/>
+            <path d="M 86 11 Q 95 22 86 33" fill="none" stroke="${cCol}" stroke-width="2.2"/>
+            <text x="50" y="26" font-size="11" text-anchor="middle" fill="${devOn ? ON : '#0f172a'}" font-weight="bold">${label}</text>
+            ${curText ? `<text x="50" y="9" font-size="9.5" text-anchor="middle" fill="#0369a1" font-weight="bold">${curText}</text>` : ''}
+          </svg>`;
+      }
+
+      return `
+        <svg viewBox="0 0 ${w} ${h}" class="w-full h-full block">
+          <line x1="0" y1="${mid}" x2="6" y2="${mid}" stroke="${col}" stroke-width="${active ? 2.5 : 1.6}"/>
+          <line x1="94" y1="${mid}" x2="${w}" y2="${mid}" stroke="${col}" stroke-width="${active ? 2.5 : 1.6}"/>
+          <rect x="6" y="10" width="88" height="24" rx="3" fill="${active ? '#dbeafe' : '#f8fafc'}" stroke="${col}" stroke-width="1.8"/>
+          <text x="50" y="26" font-size="10.5" text-anchor="middle" fill="${active ? ON : '#0f172a'}" font-weight="bold">${cell.type} ${dev}</text>
+        </svg>`;
+    }
+
+    function getSelBounds() {
+      return {
+        rMin: Math.min(plc.selR, plc.selEndR),
+        rMax: Math.max(plc.selR, plc.selEndR),
+        cMin: Math.min(plc.selC, plc.selEndC),
+        cMax: Math.max(plc.selC, plc.selEndC)
+      };
+    }
+
+    function selectCell(r, c, extend = false) {
+      const nr = Math.max(0, Math.min(plc.editGrid.length - 1, r));
+      const nc = Math.max(0, Math.min(GRID_COLS - 1, c));
+      if (extend) {
+        plc.selEndR = nr;
+        plc.selEndC = nc;
+      } else {
+        plc.selR = nr;
+        plc.selC = nc;
+        plc.selEndR = nr;
+        plc.selEndC = nc;
+      }
+      renderLadderGrid();
+    }
+
+    function onCellMouseDown(e, r, c) {
+      if (e.button !== 0) return;
+      if (e.shiftKey) {
+        selectCell(r, c, true);
+      } else {
+        plc.isSelecting = true;
+        selectCell(r, c, false);
+      }
+    }
+
+    function onCellMouseEnter(r, c) {
+      if (!plc.isSelecting) return;
+      selectCell(r, c, true);
+    }
+
+    window.addEventListener('mouseup', () => {
+      plc.isSelecting = false;
+    });
+
+    function onCellDblClick(r, c) {
+      selectCell(r, c);
+      const cell = plc.editGrid[r].cells[c];
+      if (c === GRID_COLS - 1) openCellModal(cell.type === 'EMPTY' || cell.type === 'OUT' ? 'OUT' : 'APP');
+      else openCellModal(cell.type === 'NC' ? 'NC' : (cell.type === 'UP' ? 'UP' : (cell.type === 'DN' ? 'DN' : 'NO')));
+    }
+
+    function markDirty() {
+      compileGrid();
+    }
+
+    function openCellModal(mode) {
+      modalMode = mode;
+      const modal = document.getElementById('cellModal');
+      const title = document.getElementById('modalTitle');
+      const appRow = document.getElementById('modalAppRow');
+      const kRow = document.getElementById('modalKRow');
+      const devIn = document.getElementById('modalDevInput');
+      const kIn = document.getElementById('modalKInput');
+      const err = document.getElementById('modalErr');
+
+      err.classList.add('hidden');
+      appRow.classList.add('hidden');
+      kRow.classList.add('hidden');
+
+      const curCell = plc.editGrid[plc.selR].cells[plc.selC];
+      devIn.value = curCell.dev || '';
+      kIn.value = curCell.kVal !== null ? 'K' + curCell.kVal : 'K10';
+
+      if (mode === 'NO') title.textContent = 'a接点入力 (F5)';
+      else if (mode === 'NC') title.textContent = 'b接点入力 (F6)';
+      else if (mode === 'UP') title.textContent = '立ち上がりパルス接点入力 (Shift+F7)';
+      else if (mode === 'DN') title.textContent = '立ち下がりパルス接点入力 (Shift+F8)';
+      else if (mode === 'OR_NO') { title.textContent = 'a接点 並列追加 (Shift+F5)'; devIn.value = ''; }
+      else if (mode === 'OR_NC') { title.textContent = 'b接点 並列追加 (Shift+F6)'; devIn.value = ''; }
+      else if (mode === 'OUT') {
+        title.textContent = '出力コイル入力 (F7)';
+        if (plc.selC !== GRID_COLS - 1) devIn.value = plc.editGrid[plc.selR].cells[GRID_COLS - 1].dev || '';
+      } else if (mode === 'APP') {
+        title.textContent = '応用命令入力 (F8)';
+        appRow.classList.remove('hidden');
+        onModalAppOpChange();
+      }
+
+      modal.classList.remove('hidden');
+      setTimeout(() => { devIn.focus(); devIn.select(); }, 20);
+    }
+
+    function onModalAppOpChange() {
+      const op = document.getElementById('modalAppOp').value;
+      const kRow = document.getElementById('modalKRow');
+      if (op === 'OUT_T' || op === 'OUT_C') kRow.classList.remove('hidden');
+      else kRow.classList.add('hidden');
+    }
+
+    function closeCellModal() {
+      document.getElementById('cellModal').classList.add('hidden');
+    }
+
+    function confirmCellModal() {
+      const dev = normalizeDevice(document.getElementById('modalDevInput').value);
+      const err = document.getElementById('modalErr');
+      if (!dev) {
+        err.textContent = 'デバイス名が不正です（例: X00, Y04, M0, T0, C0）';
+        err.classList.remove('hidden');
+        return;
+      }
+
+      const r = plc.selR, c = plc.selC;
+
+      if (['NO', 'NC', 'UP', 'DN'].includes(modalMode)) {
+        const col = Math.min(c, GRID_COLS - 2);
+        plc.editGrid[r].cells[col] = { type: modalMode, dev, kVal: null };
+        plc.selC = Math.min(col + 1, GRID_COLS - 1);
+      } else if (modalMode === 'OR_NO' || modalMode === 'OR_NC') {
+        const col = Math.min(c, GRID_COLS - 2);
+        if (r + 1 >= plc.editGrid.length) plc.editGrid.push(createEmptyRow());
+        plc.editGrid[r + 1].cells[col] = { type: modalMode === 'OR_NO' ? 'NO' : 'NC', dev, kVal: null };
+        if (col > 0) plc.editGrid[r].vLines[col - 1] = true;
+        plc.editGrid[r].vLines[col] = true;
+      } else if (modalMode === 'OUT') {
+        if (!dev.startsWith('Y') && !dev.startsWith('M')) {
+          err.textContent = 'コイル(F7)は Y または M を指定してください（タイマ/カウンタはF8）';
+          err.classList.remove('hidden');
+          return;
+        }
+        for (let i = c; i < GRID_COLS - 1; i++) {
+          if (plc.editGrid[r].cells[i].type === 'EMPTY') plc.editGrid[r].cells[i] = { type: 'HLINE', dev: '', kVal: null };
+        }
+        plc.editGrid[r].cells[GRID_COLS - 1] = { type: 'OUT', dev, kVal: null };
+        if (r + 1 < plc.editGrid.length) { plc.selR = r + 1; plc.selC = 0; }
+      } else if (modalMode === 'APP') {
+        const op = document.getElementById('modalAppOp').value;
+        let kVal = null;
+        if (op === 'OUT_T' || op === 'OUT_C') {
+          if (op === 'OUT_T' && !dev.startsWith('T')) { err.textContent = 'タイマは T0 などを指定してください'; err.classList.remove('hidden'); return; }
+          if (op === 'OUT_C' && !dev.startsWith('C')) { err.textContent = 'カウンタは C0 などを指定してください'; err.classList.remove('hidden'); return; }
+          kVal = parseKValue(document.getElementById('modalKInput').value);
+          if (kVal === null) { err.textContent = '設定値は K20 のように指定してください'; err.classList.remove('hidden'); return; }
+        }
+        for (let i = c; i < GRID_COLS - 1; i++) {
+          if (plc.editGrid[r].cells[i].type === 'EMPTY') plc.editGrid[r].cells[i] = { type: 'HLINE', dev: '', kVal: null };
+        }
+        plc.editGrid[r].cells[GRID_COLS - 1] = { type: op, dev, kVal };
+        if (r + 1 < plc.editGrid.length) { plc.selR = r + 1; plc.selC = 0; }
+      }
+
+      closeCellModal();
+      markDirty();
+    }
+
+    function placeHLine() {
+      const col = Math.min(plc.selC, GRID_COLS - 2);
+      plc.editGrid[plc.selR].cells[col] = { type: 'HLINE', dev: '', kVal: null };
+      plc.selC = Math.min(col + 1, GRID_COLS - 1);
+      markDirty();
+    }
+
+    function toggleVLine() {
+      const { rMin, rMax, cMin, cMax } = getSelBounds();
+      const col = Math.min(cMax, GRID_COLS - 2);
+      const endR = (rMax > rMin) ? rMax - 1 : rMin;
+      while (endR >= plc.editGrid.length - 1) plc.editGrid.push(createEmptyRow());
+      // 範囲内に1本でも縦線がなければ追加、すべてONなら消去
+      let allOn = true;
+      for (let r = rMin; r <= endR; r++) {
+        if (!plc.editGrid[r].vLines[col]) { allOn = false; break; }
+      }
+      for (let r = rMin; r <= endR; r++) {
+        plc.editGrid[r].vLines[col] = !allOn;
+      }
+      markDirty();
+    }
+
+    function deleteVLine() {
+      const { rMin, rMax, cMin, cMax } = getSelBounds();
+      const hasMulti = (rMin !== rMax || cMin !== cMax);
+      let removed = false;
+
+      if (hasMulti) {
+        // 範囲選択時：範囲内の全縦線を消去
+        for (let r = rMin; r <= rMax; r++) {
+          for (let c = cMin; c <= Math.min(cMax, GRID_COLS - 2); c++) {
+            if (plc.editGrid[r].vLines[c]) {
+              plc.editGrid[r].vLines[c] = false;
+              removed = true;
+            }
+          }
+        }
+        // 上端行のすぐ上から伸びてきている縦線も、範囲が複数行でなければそのまま、範囲内の左端にあれば消す
+        if (!removed && cMin > 0) {
+          for (let r = rMin; r <= rMax; r++) {
+            if (plc.editGrid[r].vLines[cMin - 1]) {
+              plc.editGrid[r].vLines[cMin - 1] = false;
+              removed = true;
+            }
+          }
+        }
+      } else {
+        // 単一セル選択時：右側 → 左側 → 上の行の右側 → 上の行の左側の順で隣接する縦線を消去
+        const r = rMin, c = cMin;
+        if (c < GRID_COLS - 1 && plc.editGrid[r].vLines[c]) {
+          plc.editGrid[r].vLines[c] = false;
+          removed = true;
+        } else if (c > 0 && plc.editGrid[r].vLines[c - 1]) {
+          plc.editGrid[r].vLines[c - 1] = false;
+          removed = true;
+        } else if (r > 0 && c < GRID_COLS - 1 && plc.editGrid[r - 1].vLines[c]) {
+          plc.editGrid[r - 1].vLines[c] = false;
+          removed = true;
+        } else if (r > 0 && c > 0 && plc.editGrid[r - 1].vLines[c - 1]) {
+          plc.editGrid[r - 1].vLines[c - 1] = false;
+          removed = true;
+        }
+      }
+      if (removed) markDirty();
+    }
+
+    function deleteSelectedCell() {
+      const { rMin, rMax, cMin, cMax } = getSelBounds();
+      const hasMulti = (rMin !== rMax || cMin !== cMax);
+      let hadCellContent = false;
+
+      for (let r = rMin; r <= rMax; r++) {
+        for (let c = cMin; c <= cMax; c++) {
+          if (plc.editGrid[r].cells[c].type !== 'EMPTY') {
+            hadCellContent = true;
+            plc.editGrid[r].cells[c] = { type: 'EMPTY', dev: '', kVal: null };
+          }
+        }
+      }
+
+      if (hasMulti) {
+        // 範囲選択して削除した場合は、範囲内の縦線もまとめて消去
+        for (let r = rMin; r <= rMax; r++) {
+          for (let c = cMin; c <= Math.min(cMax, GRID_COLS - 2); c++) {
+            plc.editGrid[r].vLines[c] = false;
+          }
+        }
+      } else if (!hadCellContent) {
+        // 単一セルがすでに空の状態で Delete を押した場合は、隣接する縦線を消去
+        deleteVLine();
+        return;
+      }
+
+      markDirty();
+    }
+
+    function insertRow() {
+      plc.editGrid.splice(plc.selR, 0, createEmptyRow());
+      markDirty();
+    }
+
+    function deleteRow() {
+      if (plc.editGrid.length <= 1) return;
+      plc.editGrid.splice(plc.selR, 1);
+      plc.selR = Math.min(plc.selR, plc.editGrid.length - 1);
+      markDirty();
+    }
+
+    function compileGrid() {
+      const seenOut = {};
+      const warns = [];
+      plc.editGrid.forEach((row, r) => {
+        const out = row.cells[GRID_COLS - 1];
+        if (out.type === 'OUT' || out.type === 'OUT_T' || out.type === 'OUT_C') {
+          if (seenOut[out.dev] !== undefined) {
+            warns.push(`行${r}: ${out.dev} が二重コイルになっています（行${seenOut[out.dev]}と重複）。後の行が優先されます。`);
+          }
+          seenOut[out.dev] = r;
+        }
+      });
+
+      const warnBox = document.getElementById('ladderWarnBox');
+      if (warns.length > 0) {
+        warnBox.innerHTML = warns.map(w => `<div>⚠️ ${w}</div>`).join('');
+        warnBox.classList.remove('hidden');
+      } else {
+        warnBox.classList.add('hidden');
+      }
+
+      plc.compiledGrid = JSON.parse(JSON.stringify(plc.editGrid));
+      plc.isDirty = false;
+      plc.M = {}; plc.T = {}; plc.C = {}; plc.prevPls = {}; plc.prevDev = {};
+      plc.firstScan = true;
+
+      try {
+        localStorage.setItem('gemini_bsk300fa_v8_grid', JSON.stringify(plc.editGrid));
+      } catch (e) {}
+
+      const b = document.getElementById('compileBadge');
+      b.textContent = warns.length ? '自動反映 (警告あり)' : '自動反映';
+      b.className = warns.length ? 'text-[11px] font-bold text-amber-600 pr-2' : 'text-[11px] font-bold text-emerald-600 pr-2';
+      renderLadderGrid();
+    }
+
+    // =========================================================================
+    // 8. 自作ラダー図の保存・読込機能（ブラウザ保存・自動上書き・読込/削除）
+    // =========================================================================
+    const STORAGE_LIST_KEY = 'gemini_bsk300fa_v8_saved_programs';
+
+    function getSavedPrograms() {
+      try {
+        const raw = localStorage.getItem(STORAGE_LIST_KEY);
+        return raw ? JSON.parse(raw) : [];
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function setSavedPrograms(list) {
+      try {
+        localStorage.setItem(STORAGE_LIST_KEY, JSON.stringify(list));
+      } catch (e) {}
+    }
+
+    function openSaveModal() {
+      document.getElementById('saveFeedback').classList.add('hidden');
+      renderSavedProgramList();
+      document.getElementById('saveModal').classList.remove('hidden');
+      setTimeout(() => document.getElementById('saveNameInput').focus(), 20);
+    }
+
+    function closeSaveModal() {
+      document.getElementById('saveModal').classList.add('hidden');
+    }
+
+    function showSaveFeedback(msg, isError) {
+      const fb = document.getElementById('saveFeedback');
+      fb.textContent = msg;
+      fb.className = isError ? 'text-xs font-semibold text-rose-600' : 'text-xs font-semibold text-emerald-700';
+      fb.classList.remove('hidden');
+    }
+
+    function saveProgramToBrowser() {
+      const nameInput = document.getElementById('saveNameInput');
+      const name = nameInput.value.trim();
+      if (!name) {
+        showSaveFeedback('プログラム名を入力してください（例: 課題4-2 エアロボ）', true);
+        return;
+      }
+      const list = getSavedPrograms();
+      const now = new Date().toLocaleString('ja-JP', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+      const idx = list.findIndex(item => item.name === name);
+      const entry = { name, updatedAt: now, grid: JSON.parse(JSON.stringify(plc.editGrid)) };
+      if (idx >= 0) {
+        list[idx] = entry;
+        showSaveFeedback(`「${name}」を上書き保存しました。`, false);
+      } else {
+        list.unshift(entry);
+        showSaveFeedback(`「${name}」を保存しました。`, false);
+      }
+      setSavedPrograms(list);
+      renderSavedProgramList();
+    }
+
+    function loadSavedProgram(idx) {
+      const list = getSavedPrograms();
+      const item = list[idx];
+      if (!item || !item.grid) return;
+      plc.editGrid = JSON.parse(JSON.stringify(item.grid));
+      compileGrid();
+      document.getElementById('saveNameInput').value = item.name;
+      closeSaveModal();
+    }
+
+    function deleteSavedProgram(idx) {
+      const list = getSavedPrograms();
+      const item = list[idx];
+      if (!item) return;
+      list.splice(idx, 1);
+      setSavedPrograms(list);
+      renderSavedProgramList();
+      showSaveFeedback(`「${item.name}」を削除しました。`, false);
+    }
+
+    function renderSavedProgramList() {
+      const container = document.getElementById('savedProgramList');
+      const list = getSavedPrograms();
+      if (list.length === 0) {
+        container.innerHTML = '<div class="p-4 text-center text-xs text-slate-400">保存されたプログラムはまだありません。</div>';
+        return;
+      }
+      container.innerHTML = list.map((item, idx) => `
+        <div class="flex items-center justify-between px-3 py-2 hover:bg-slate-50 gap-2">
+          <div class="min-w-0">
+            <div class="text-xs font-bold text-slate-800 truncate">${escapeHtml(item.name)}</div>
+            <div class="text-[10px] text-slate-400">更新: ${escapeHtml(item.updatedAt || '')}</div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button onclick="loadSavedProgram(${idx})" class="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded text-[11px] font-bold">読込</button>
+            <button onclick="deleteSavedProgram(${idx})" class="px-2.5 py-1 bg-rose-100 hover:bg-rose-200 text-rose-700 rounded text-[11px] font-semibold">削除</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    }
+
+    // =========================================================================
+    // 9. ニーモニック入出力＆課題4-1サンプル
+    // =========================================================================
+    function formatOutMnemonic(out) {
+      if (out.type === 'OUT') return `OUT ${out.dev}`;
+      if (out.type === 'OUT_T' || out.type === 'OUT_C') return `OUT ${out.dev} K${out.kVal}`;
+      return `${out.type} ${out.dev}`;
+    }
+
+    // ラダー(グリッド) → ニーモニック。縦線の位置から直列/並列の木構造を作り、LD/AND/OR/ANB/ORBへ変換する
+    function gridToMnemonic(grid) {
+      const lines = [];
+      const R = grid.length;
+      const NC = GRID_COLS - 1; // 接点列の数 (列0..9)
+      const FALSE = { k: 'f' }, TRUE = { k: 't' };
+      const LDm = { NO: 'LD', NC: 'LDI', UP: 'LDP', DN: 'LDF' };
+      const ANDm = { NO: 'AND', NC: 'ANI', UP: 'ANDP', DN: 'ANDF' };
+      const ORm = { NO: 'OR', NC: 'ORI', UP: 'ORP', DN: 'ORF' };
+      const isContact = (t) => t === 'NO' || t === 'NC' || t === 'UP' || t === 'DN';
+      let bad = false;
+
+      const series = (items) => {
+        const out = [];
+        for (const it of items) {
+          if (it === FALSE) return FALSE;
+          if (it === TRUE) continue;
+          if (it.k === 's') out.push(...it.items); else out.push(it);
+        }
+        return out.length === 0 ? TRUE : out.length === 1 ? out[0] : { k: 's', items: out };
+      };
+      const parallel = (items) => {
+        const out = [];
+        for (const it of items) {
+          if (it === TRUE) return TRUE;
+          if (it === FALSE) continue;
+          if (it.k === 'p') out.push(...it.items); else out.push(it);
+        }
+        return out.length === 0 ? FALSE : out.length === 1 ? out[0] : { k: 'p', items: out };
+      };
+      const rowSeries = (r, c0, c1) => {
+        const items = [];
+        for (let c = c0; c < c1; c++) {
+          const cell = grid[r].cells[c];
+          if (cell.type === 'EMPTY') return FALSE; // 途切れ=導通なし
+          if (isContact(cell.type)) items.push({ k: 'c', type: cell.type, dev: cell.dev });
+        }
+        return series(items);
+      };
+      // 行ra〜rb、ノードc0〜c1の回路を木構造にする
+      const parse = (ra, rb, c0, c1) => {
+        if (ra === rb) return rowSeries(ra, c0, c1);
+        const cuts = [c0];
+        for (let k = c0 + 1; k < c1; k++) {
+          // ノードkに接する行(左右どちらかのセルが空でない行)が、縦線で1つにつながっていれば直列の分割点
+          let t0 = -1, t1 = -1;
+          for (let r = ra; r <= rb; r++) {
+            if (grid[r].cells[k - 1].type !== 'EMPTY' || grid[r].cells[k].type !== 'EMPTY') { if (t0 < 0) t0 = r; t1 = r; }
+          }
+          let full = t0 >= 0;
+          for (let r = t0; full && r < t1; r++) if (!grid[r].vLines[k - 1]) full = false;
+          if (full) cuts.push(k);
+        }
+        cuts.push(c1);
+        if (cuts.length > 2) {
+          const parts = [];
+          for (let i = 0; i + 1 < cuts.length; i++) parts.push(parse(ra, rb, cuts[i], cuts[i + 1]));
+          return series(parts);
+        }
+        const groups = [];
+        let gs = ra;
+        for (let r = ra; r < rb; r++) {
+          let joined = false;
+          for (let k = c0 + 1; k < c1; k++) if (grid[r].vLines[k - 1]) { joined = true; break; }
+          if (!joined) { groups.push([gs, r]); gs = r + 1; }
+        }
+        groups.push([gs, rb]);
+        if (groups.length === 1) { bad = true; return FALSE; } // ブリッジ形など
+        return parallel(groups.map(g => parse(g[0], g[1], c0, c1)));
+      };
+      const emit = (n) => {
+        if (n.k === 'c') { lines.push(`${LDm[n.type]} ${n.dev}`); return; }
+        emit(n.items[0]);
+        for (let i = 1; i < n.items.length; i++) {
+          const it = n.items[i];
+          if (it.k === 'c') lines.push(`${(n.k === 's' ? ANDm : ORm)[it.type]} ${it.dev}`);
+          else { emit(it); lines.push(n.k === 's' ? 'ANB' : 'ORB'); }
+        }
+      };
+
+      let r = 0;
+      while (r < R) {
+        let rEnd = r;
+        while (rEnd < R - 1 && grid[rEnd].vLines.some(v => v)) rEnd++;
+        const hasAny = grid.slice(r, rEnd + 1).some(row => row.cells.some(c => c.type !== 'EMPTY'));
+        if (hasAny) {
+          bad = false;
+          const cond = parse(r, rEnd, 0, NC);
+          if (bad) {
+            lines.push(`; ※行${r}〜${rEnd}はブリッジ形の回路のため、ニーモニックに変換できません`);
+          } else {
+            if (cond === TRUE) lines.push('LD M8000');
+            else if (cond === FALSE) lines.push('LD M8001');
+            else emit(cond);
+            for (let rr = r; rr <= rEnd; rr++) {
+              const out = grid[rr].cells[GRID_COLS - 1];
+              if (out.type !== 'EMPTY') lines.push(formatOutMnemonic(out));
+            }
+          }
+        }
+        r = rEnd + 1;
+      }
+      lines.push('END');
+      return lines.join('\n');
+    }
+
+    function mnemonicToGrid(text) {
+      const lines = text.split(/\r?\n/);
+      const insts = [];
+      const errors = [];
+      let endSeen = false;
+
+      for (let i = 0; i < lines.length; i++) {
+        const lineNum = i + 1;
+        let line = lines[i].trim();
+        if (!line || line.startsWith(';') || line.startsWith('//')) continue;
+        const cIdx = line.search(/;|\/\//);
+        if (cIdx >= 0) line = line.slice(0, cIdx).trim();
+        if (!line) continue;
+
+        const tokens = line.split(/\s+/);
+        if (/^\d+$/.test(tokens[0]) && tokens.length > 1) tokens.shift();
+        const op = tokens[0].toUpperCase();
+
+        // END以降は空行・コメント以外を受け付けない（命令の無言の切り捨てを防ぐ）
+        if (endSeen) {
+          if (op === 'END' && tokens.length === 1) {
+            errors.push(`${lineNum}行目: END が重複しています`);
+          } else if (op === 'END') {
+            errors.push(`${lineNum}行目: END に余分な引数があります。また、END は既に指定されています`);
+          } else {
+            errors.push(`${lineNum}行目: END の後ろに命令 "${line}" があります`);
+          }
+          continue;
+        }
+
+        // 2行形式のK値 (例: OUT T0 の次行に K20)
+        if (/^K\d+$/.test(op)) {
+          if (tokens.length > 1) {
+            errors.push(`${lineNum}行目: 設定値 "${op}" に余分な引数 "${tokens[1]}" があります`);
+            continue;
+          }
+          const prev = insts[insts.length - 1];
+          if (prev && prev.op === 'OUT' && (prev.dev.startsWith('T') || prev.dev.startsWith('C')) && prev.kVal === null) {
+            prev.kVal = parseKValue(op);
+            continue;
+          } else {
+            errors.push(`${lineNum}行目: 設定値 "${op}" の位置が不正です（直前に OUT T/C が必要です）`);
+            continue;
+          }
+        }
+
+        if (op === 'END') {
+          if (tokens.length > 1) {
+            errors.push(`${lineNum}行目: END に余分な引数 "${tokens[1]}" があります`);
+            continue;
+          }
+          endSeen = true;
+          continue;
+        }
+
+        if (['ANB', 'ORB'].includes(op)) {
+          if (tokens.length > 1) {
+            errors.push(`${lineNum}行目: ${op} に余分な引数 "${tokens[1]}" があります`);
+            continue;
+          }
+          insts.push({ op, lineNum });
+          continue;
+        }
+
+        if (['LD', 'LDI', 'LDP', 'LDF', 'AND', 'ANI', 'ANDP', 'ANDF', 'OR', 'ORI', 'ORP', 'ORF', 'SET', 'RST', 'PLS', 'PLF', 'OUT'].includes(op)) {
+          const dev = normalizeDevice(tokens[1]);
+          if (!dev) {
+            errors.push(`${lineNum}行目: デバイス名 "${tokens[1] || ''}" が不正です`);
+            continue;
+          }
+          let kVal = null;
+          if (op === 'OUT' && (dev.startsWith('T') || dev.startsWith('C'))) {
+            if (tokens.length > 3) {
+              errors.push(`${lineNum}行目: OUT ${dev} に余分な引数 "${tokens[3]}" があります`);
+              continue;
+            }
+            if (tokens[2]) {
+              kVal = parseKValue(tokens[2]);
+              if (kVal === null) {
+                errors.push(`${lineNum}行目: 設定値 "${tokens[2]}" が不正です（K整数を指定）`);
+                continue;
+              }
+            }
+          } else if (tokens.length > 2) {
+            errors.push(`${lineNum}行目: ${op} ${dev} に余分な引数 "${tokens[2]}" があります`);
+            continue;
+          }
+          insts.push({ op, dev, kVal, lineNum });
+        } else {
+          errors.push(`${lineNum}行目: 未対応命令 "${op}"`);
+        }
+      }
+
+      for (const inst of insts) {
+        if (inst.op === 'OUT' && (inst.dev.startsWith('T') || inst.dev.startsWith('C')) && inst.kVal === null) {
+          errors.push(`${inst.lineNum}行目: ${inst.dev} の OUT には設定値 K が必要です`);
+        }
+      }
+      if (errors.length) return { grid: null, errors };
+
+      const cloneNode = (n) => JSON.parse(JSON.stringify(n));
+      const rungs = [];
+      let stack = [];
+      let outs = [];
+      let pendingCond = false; // 出力後に条件式が未出力のまま残っているか
+
+      const flush = (clearStack) => {
+        if (outs.length) {
+          rungs.push({ cond: cloneNode(stack[stack.length - 1]), outs: [...outs] });
+          outs = [];
+          if (clearStack) stack = [];
+        }
+      };
+
+      for (const inst of insts) {
+        const op = inst.op;
+        if (['LD', 'LDI', 'LDP', 'LDF'].includes(op)) {
+          if (outs.length) flush(true);
+          const t = op === 'LD' ? 'NO' : op === 'LDI' ? 'NC' : op === 'LDP' ? 'UP' : 'DN';
+          stack.push({ kind: 'c', type: t, dev: inst.dev });
+          pendingCond = true;
+        } else if (['AND', 'ANI', 'ANDP', 'ANDF'].includes(op)) {
+          if (outs.length) flush(false); // 先行OUTを確定し、条件式を引き継いでANDを適用
+          if (stack.length === 0) {
+            errors.push(`${inst.lineNum}行目: ${op} ${inst.dev} の前に条件式(LD等)がありません`);
+            continue;
+          }
+          const top = cloneNode(stack.pop());
+          const t = op === 'AND' ? 'NO' : op === 'ANI' ? 'NC' : op === 'ANDP' ? 'UP' : 'DN';
+          const n = { kind: 'c', type: t, dev: inst.dev };
+          if (top.kind === 's') { top.items.push(n); stack.push(top); }
+          else stack.push({ kind: 's', items: [top, n] });
+          pendingCond = true;
+        } else if (['OR', 'ORI', 'ORP', 'ORF'].includes(op)) {
+          if (outs.length) flush(false); // 先行OUTを確定し、条件式を引き継いでORを適用
+          if (stack.length === 0) {
+            errors.push(`${inst.lineNum}行目: ${op} ${inst.dev} の前に条件式(LD等)がありません`);
+            continue;
+          }
+          const top = cloneNode(stack.pop());
+          const t = op === 'OR' ? 'NO' : op === 'ORI' ? 'NC' : op === 'ORP' ? 'UP' : 'DN';
+          const n = { kind: 'c', type: t, dev: inst.dev };
+          if (top.kind === 'p') { top.items.push(n); stack.push(top); }
+          else stack.push({ kind: 'p', items: [top, n] });
+          pendingCond = true;
+        } else if (op === 'ANB' || op === 'ORB') {
+          if (outs.length) flush(false);
+          if (stack.length < 2) {
+            errors.push(`${inst.lineNum}行目: ${op} で結合する条件式が不足しています`);
+            continue;
+          }
+          const b = cloneNode(stack.pop()), a = cloneNode(stack.pop());
+          if (op === 'ANB') stack.push(a.kind === 's' ? { kind: 's', items: [...a.items, b] } : { kind: 's', items: [a, b] });
+          else stack.push(a.kind === 'p' ? { kind: 'p', items: [...a.items, b] } : { kind: 'p', items: [a, b] });
+          pendingCond = true;
+        } else {
+          // 出力命令 (OUT, SET, RST, PLS, PLF)
+          if (stack.length === 0) {
+            errors.push(`${inst.lineNum}行目: ${op} ${inst.dev} の前に条件式(LD等)がありません`);
+            continue;
+          }
+          if (stack.length > 1) {
+            errors.push(`${inst.lineNum}行目: ANB/ORB で結合されていない条件式が複数あります`);
+            continue;
+          }
+          let oType = op;
+          if (op === 'OUT' && inst.dev.startsWith('T')) oType = 'OUT_T';
+          else if (op === 'OUT' && inst.dev.startsWith('C')) oType = 'OUT_C';
+          outs.push({ type: oType, dev: inst.dev, kVal: inst.kVal });
+          pendingCond = false;
+        }
+      }
+
+      if (outs.length) flush(true);
+      if (pendingCond || stack.length > 0) {
+        errors.push('OUT命令がない条件式があります');
+      }
+      if (errors.length) return { grid: null, errors };
+
+      const newGrid = [];
+      const measure = (n) => {
+        if (!n) return { w: 0, h: 1 };
+        if (n.kind === 'c') return { w: 1, h: 1 };
+        if (n.kind === 's') {
+          let w = 0, h = 1;
+          n.items.forEach(it => { const m = measure(it); w += m.w; h = Math.max(h, m.h); });
+          return { w, h };
+        }
+        let w = 1, h = 0;
+        n.items.forEach(it => { const m = measure(it); w = Math.max(w, m.w); h += m.h; });
+        return { w, h };
+      };
+
+      const place = (n, r0, c0, wTarget) => {
+        if (!n) return;
+        if (n.kind === 'c') {
+          if (c0 < GRID_COLS - 1) newGrid[r0].cells[c0] = { type: n.type, dev: n.dev, kVal: null };
+          for (let c = c0 + 1; c < c0 + wTarget && c < GRID_COLS - 1; c++) {
+            newGrid[r0].cells[c] = { type: 'HLINE', dev: '', kVal: null };
+          }
+          return;
+        }
+        if (n.kind === 's') {
+          let curC = c0;
+          n.items.forEach((it, idx) => {
+            const m = measure(it);
+            const wt = (idx === n.items.length - 1) ? (wTarget - (curC - c0)) : m.w;
+            place(it, r0, curC, wt);
+            curC += wt;
+          });
+          return;
+        }
+        if (n.kind === 'p') {
+          let curR = r0;
+          const branchRows = [];
+          n.items.forEach(it => {
+            const m = measure(it);
+            branchRows.push(curR);
+            place(it, curR, c0, wTarget);
+            curR += m.h;
+          });
+          const topR = branchRows[0], botR = branchRows[branchRows.length - 1];
+          for (let rr = topR; rr < botR; rr++) {
+            if (c0 > 0) newGrid[rr].vLines[c0 - 1] = true;
+            if (c0 + wTarget - 1 < GRID_COLS - 1) newGrid[rr].vLines[c0 + wTarget - 1] = true;
+          }
+        }
+      };
+
+      for (const rung of rungs) {
+        const m = measure(rung.cond);
+        const h = Math.max(m.h, rung.outs.length);
+        const rBase = newGrid.length;
+        for (let i = 0; i < h; i++) newGrid.push(createEmptyRow());
+        if (m.w > GRID_COLS - 1) {
+          return { grid: null, errors: [`ラダー条件の横幅が編集領域（接点10列）を超えています。条件を分割してください。`] };
+        }
+        const w = m.w;
+        place(rung.cond, rBase, 0, w);
+        for (let c = w; c < GRID_COLS - 1; c++) {
+          newGrid[rBase].cells[c] = { type: 'HLINE', dev: '', kVal: null };
+        }
+        rung.outs.forEach((o, idx) => {
+          newGrid[rBase + idx].cells[GRID_COLS - 1] = o;
+          if (idx > 0) newGrid[rBase + idx - 1].vLines[GRID_COLS - 2] = true;
+        });
+      }
+
+      if (newGrid.length > 120) return { grid: null, errors: ['ラダー段数が上限（120行）を超えています。'] };
+      while (newGrid.length < INITIAL_ROWS) newGrid.push(createEmptyRow());
+      return { grid: newGrid, errors: [] };
+    }
+
+    function openMnemonicModal() {
+      document.getElementById('mnemonicModalText').value = gridToMnemonic(plc.editGrid);
+      document.getElementById('mnemonicModalErr').classList.add('hidden');
+      document.getElementById('mnemonicModal').classList.remove('hidden');
+    }
+    function closeMnemonicModal() {
+      document.getElementById('mnemonicModal').classList.add('hidden');
+    }
+    function copyMnemonicText() {
+      const ta = document.getElementById('mnemonicModalText');
+      ta.select();
+      document.execCommand('copy');
+    }
+    function importMnemonicToGrid() {
+      const text = document.getElementById('mnemonicModalText').value;
+      const { grid, errors } = mnemonicToGrid(text);
+      const errEl = document.getElementById('mnemonicModalErr');
+      if (errors.length) {
+        errEl.textContent = errors.join('\n');
+        errEl.classList.remove('hidden');
+        return;
+      }
+      plc.editGrid = grid;
+      compileGrid();
+      closeMnemonicModal();
+    }
+
+    function clearLadderGrid() {
+      plc.editGrid = Array.from({ length: INITIAL_ROWS }, createEmptyRow);
+      compileGrid();
+    }
+
+    // =========================================================================
+    // 10. キーボードショートカット・UI更新・操作イベント
+    // =========================================================================
+    window.addEventListener('keydown', (e) => {
+      if (!document.getElementById('saveModal').classList.contains('hidden')) {
+        if (e.key === 'Escape') closeSaveModal();
+        return;
+      }
+      if (!document.getElementById('mnemonicModal').classList.contains('hidden')) {
+        if (e.key === 'Escape') closeMnemonicModal();
+        return;
+      }
+      if (!document.getElementById('cellModal').classList.contains('hidden')) {
+        if (e.key === 'Enter') { e.preventDefault(); confirmCellModal(); }
+        else if (e.key === 'Escape') { e.preventDefault(); closeCellModal(); }
+        return;
+      }
+      if (document.getElementById('tabLadder').classList.contains('hidden')) return;
+
+      if (e.key === 'ArrowUp') { e.preventDefault(); selectCell((e.shiftKey ? plc.selEndR : plc.selR) - 1, e.shiftKey ? plc.selEndC : plc.selC, e.shiftKey); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); selectCell((e.shiftKey ? plc.selEndR : plc.selR) + 1, e.shiftKey ? plc.selEndC : plc.selC, e.shiftKey); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); selectCell(e.shiftKey ? plc.selEndR : plc.selR, (e.shiftKey ? plc.selEndC : plc.selC) - 1, e.shiftKey); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); selectCell(e.shiftKey ? plc.selEndR : plc.selR, (e.shiftKey ? plc.selEndC : plc.selC) + 1, e.shiftKey); }
+      else if (e.key === 'F5') { e.preventDefault(); openCellModal(e.altKey ? 'UP' : (e.shiftKey ? 'OR_NO' : 'NO')); }
+      else if (e.key === 'F6') { e.preventDefault(); openCellModal(e.altKey ? 'DN' : (e.shiftKey ? 'OR_NC' : 'NC')); }
+      else if (e.key === 'F7') { e.preventDefault(); openCellModal(e.shiftKey ? 'UP' : 'OUT'); }
+      else if (e.key === 'F8') { e.preventDefault(); openCellModal(e.shiftKey ? 'DN' : 'APP'); }
+      else if (e.key === 'F9') { e.preventDefault(); if (e.altKey) deleteVLine(); else if (e.shiftKey) toggleVLine(); else placeHLine(); }
+      else if (e.key === 'F10' && e.ctrlKey) { e.preventDefault(); deleteVLine(); }
+      else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelectedCell(); }
+    });
+
+    function updateUi() {
+      // コンベア駆動インジケータ更新
+      document.getElementById('indM1').classList.toggle('hidden', !plc.Y['Y10']);
+      document.getElementById('indM2F').classList.toggle('hidden', !(plc.Y['Y11'] && !plc.Y['Y12']));
+      document.getElementById('indM2R').classList.toggle('hidden', !(!plc.Y['Y11'] && plc.Y['Y12']));
+
+      // ボタン BS1〜BS4 の発光＆固定幅ON/OFFバッジ
+      ['X00', 'X01', 'X02', 'X03'].forEach(dev => {
+        const btn = document.getElementById('btn' + dev);
+        const pill = document.getElementById('pill' + dev);
+        const on = !!plc.manualButtons[dev];
+        const cls = btn.dataset.color === 'green' ? 'pressed-green' : 'pressed-red';
+        btn.classList.toggle(cls, on);
+        if (pill) {
+          pill.textContent = on ? 'ON' : 'OFF';
+          pill.className = on
+            ? 'w-8 text-center text-[9px] py-0.5 rounded bg-blue-600 text-white font-bold leading-none'
+            : 'w-8 text-center text-[9px] py-0.5 rounded bg-slate-300 text-slate-600 font-bold leading-none';
+        }
+      });
+
+      updateWorkSlotButtons();
+
+      // リアルタイム ミニI/O LEDバー
+      INPUT_DEFS.forEach(d => {
+        const el = document.getElementById('mLed_' + d.id);
+        if (el) {
+          el.className = plc.X[d.id]
+            ? 'px-1 rounded bg-sky-500 text-white font-bold shadow-sm'
+            : 'px-1 rounded bg-slate-800 text-slate-500';
+        }
+        const b = document.getElementById('ioBadge_' + d.id);
+        if (b) {
+          b.textContent = plc.X[d.id] ? 'ON' : 'OFF';
+          b.className = plc.X[d.id] ? 'px-1.5 py-0.5 rounded font-mono-code font-bold bg-blue-600 text-white' : 'px-1.5 py-0.5 rounded font-mono-code bg-slate-200 text-slate-500';
+        }
+      });
+
+      OUTPUT_DEFS.forEach(d => {
+        const el = document.getElementById('mLed_' + d.id);
+        if (el) {
+          el.className = plc.Y[d.id]
+            ? 'px-1 rounded bg-emerald-500 text-white font-bold shadow-sm'
+            : 'px-1 rounded bg-slate-800 text-slate-500';
+        }
+        const b = document.getElementById('ioBadge_' + d.id);
+        if (b) {
+          b.textContent = plc.Y[d.id] ? 'ON' : 'OFF';
+          b.className = plc.Y[d.id] ? 'px-1.5 py-0.5 rounded font-mono-code font-bold bg-emerald-600 text-white' : 'px-1.5 py-0.5 rounded font-mono-code bg-slate-200 text-slate-500';
+        }
+      });
+
+      document.getElementById('ovBlue').textContent    = `白${sim.boxes.blue.white} 黒${sim.boxes.blue.black}`;
+      document.getElementById('ovYellow').textContent  = `白${sim.boxes.yellow.white} 黒${sim.boxes.yellow.black}`;
+      document.getElementById('ovBlack').textContent   = `白${sim.boxes.black.white} 黒${sim.boxes.black.black}`;
+      document.getElementById('ovDropped').textContent = sim.dropped;
+
+      const genM = Object.keys(plc.M).filter(k => plc.M[k] && parseInt(k.slice(1), 10) < 8000);
+      document.getElementById('ioMList').innerHTML = genM.length
+        ? genM.map(m => `<span class="px-1.5 py-0.5 bg-blue-100 text-blue-800 rounded font-bold">${m}</span>`).join('')
+        : '<span class="text-slate-400">ONなし</span>';
+
+      const spM = Object.keys(plc.M).filter(k => plc.M[k] && parseInt(k.slice(1), 10) >= 8000);
+      document.getElementById('ioSpecialMList').innerHTML = spM.length
+        ? spM.map(m => `<span class="px-1.5 py-0.5 bg-purple-100 text-purple-800 rounded font-bold">${m}</span>`).join('')
+        : '<span class="text-slate-400">ONなし</span>';
+
+      const tKeys = Object.keys(plc.T);
+      document.getElementById('ioTList').innerHTML = tKeys.length
+        ? tKeys.map(k => `<div class="flex justify-between"><span>${k}(K${plc.T[k].preset})</span><span class="${plc.T[k].contact ? 'text-blue-600 font-bold' : ''}">${plc.T[k].current}</span></div>`).join('')
+        : '<span class="text-slate-400">使用なし</span>';
+
+      const cKeys = Object.keys(plc.C);
+      document.getElementById('ioCList').innerHTML = cKeys.length
+        ? cKeys.map(k => `<div class="flex justify-between"><span>${k}(K${plc.C[k].preset})</span><span class="${plc.C[k].contact ? 'text-blue-600 font-bold' : ''}">${plc.C[k].current}</span></div>`).join('')
+        : '<span class="text-slate-400">使用なし</span>';
+    }
+
+    function setRunMode(run) {
+      if (run && !plc.running) {
+        OUTPUT_DEFS.forEach(d => { plc.Y[d.id] = false; });
+        plc.M = {}; plc.T = {}; plc.C = {}; plc.prevPls = {}; plc.prevDev = {};
+        plc.firstScan = true; plc.clockMs = 0;
+      }
+      if (!run && plc.running) {
+        OUTPUT_DEFS.forEach(d => { plc.Y[d.id] = false; });
+      }
+      plc.running = run;
+
+      const btnRun = document.getElementById('btnRun');
+      const btnStop = document.getElementById('btnStop');
+      const guideBar = document.getElementById('runGuideBar');
+      const guideText = document.getElementById('runGuideText');
+
+      if (run) {
+        btnRun.className = 'px-3 py-1 rounded text-xs font-bold transition-colors bg-emerald-600 text-white';
+        btnStop.className = 'px-3 py-1 rounded text-xs font-bold transition-colors bg-slate-700 text-slate-300 hover:bg-rose-600 hover:text-white ml-0.5';
+        guideBar.className = 'rounded-lg px-3 py-1.5 text-xs font-bold flex items-center justify-between gap-2 shrink-0 border transition-colors bg-emerald-50 border-emerald-300 text-emerald-800';
+        guideText.textContent = '▶ RUN（運転中）：ラダー図を実行中';
+      } else {
+        btnRun.className = 'px-3 py-1 rounded text-xs font-bold transition-colors bg-slate-700 text-slate-300 hover:bg-emerald-600 hover:text-white';
+        btnStop.className = 'px-3 py-1 rounded text-xs font-bold transition-colors bg-rose-600 text-white ml-0.5';
+        guideBar.className = 'rounded-lg px-3 py-1.5 text-xs font-bold flex items-center justify-between gap-2 shrink-0 border transition-colors bg-rose-50 border-rose-300 text-rose-800';
+        guideText.textContent = '■ 現在 STOP（停止中・PLC出力OFF／非常停止ではありません）。動かすには右上の「▶ RUN (運転)」を押してください。';
+      }
+      renderLadderGrid();
+    }
+
+    function resetAll() {
+      sim.roboX = 0; sim.roboZ = 0; sim.handClose = 0; sim.pusher = 0;
+      sim.sortV = 0; sim.dropped = 0;
+      clearAllWorks();
+      dismissAlert();
+      ['X00', 'X01', 'X02', 'X03'].forEach(dev => { plc.manualButtons[dev] = false; });
+      OUTPUT_DEFS.forEach(d => { plc.Y[d.id] = false; });
+      plc.M = {}; plc.T = {}; plc.C = {}; plc.prevPls = {}; plc.prevDev = {};
+      plc.firstScan = true; plc.clockMs = 0;
+      updateSensorInputs();
+      updateUi();
+      renderLadderGrid();
+    }
+
+    function showAlert(msg) {
+      document.getElementById('alertMsg').textContent = msg;
+      document.getElementById('alertBanner').classList.remove('hidden');
+    }
+    function dismissAlert() {
+      document.getElementById('alertBanner').classList.add('hidden');
+    }
+
+    function clearAllWorks() {
+      sim.works.forEach(removeWorkMesh);
+      sim.works = [];
+      sim.dropped = 0;
+      sim.boxes = { blue: { white: 0, black: 0 }, yellow: { white: 0, black: 0 }, black: { white: 0, black: 0 } };
+      updateWorkSlotButtons();
+    }
+
+    function switchTab(name) {
+      ['ladder', 'io', 'ref'].forEach(t => {
+        const panel = document.getElementById('tab' + t.charAt(0).toUpperCase() + t.slice(1));
+        const btn = document.getElementById('tabBtn' + t.charAt(0).toUpperCase() + t.slice(1));
+        if (t === name) {
+          panel.classList.remove('hidden'); panel.classList.add('flex');
+          btn.className = 'px-3 py-1.5 text-xs font-bold rounded-t-lg border-t border-l border-r border-slate-200 bg-white text-blue-600 -mb-px';
+        } else {
+          panel.classList.add('hidden'); panel.classList.remove('flex');
+          btn.className = 'px-3 py-1.5 text-xs font-semibold rounded-t-lg text-slate-600 hover:bg-slate-100';
+        }
+      });
+    }
+
+    function toggleForceOutput(dev) {
+      if (plc.running) return;
+      plc.Y[dev] = !plc.Y[dev];
+      updateUi();
+    }
+
+    function initTablesAndButtons() {
+      document.getElementById('btnRun').addEventListener('click', () => setRunMode(true));
+      document.getElementById('btnStop').addEventListener('click', () => setRunMode(false));
+
+      ['X00', 'X01', 'X02', 'X03'].forEach(dev => {
+        const btn = document.getElementById('btn' + dev);
+        btn.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          if (document.getElementById('chkLockMode').checked) {
+            plc.manualButtons[dev] = !plc.manualButtons[dev];
+          } else {
+            plc.manualButtons[dev] = true;
+          }
+          updateSensorInputs();
+          updateUi();
+        });
+        const release = () => {
+          if (!document.getElementById('chkLockMode').checked && plc.manualButtons[dev]) {
+            plc.manualButtons[dev] = false;
+            updateSensorInputs();
+            updateUi();
+          }
+        };
+        window.addEventListener('pointerup', release);
+        window.addEventListener('pointercancel', release);
+      });
+
+      const miniX = document.getElementById('miniLedX');
+      const miniY = document.getElementById('miniLedY');
+      const inList = document.getElementById('ioInputList');
+      const outList = document.getElementById('ioOutputList');
+      const refIn = document.getElementById('refInputTable');
+      const refOut = document.getElementById('refOutputTable');
+
+      INPUT_DEFS.forEach(d => {
+        miniX.innerHTML += `<span id="mLed_${d.id}" title="${d.term}: ${d.name}" class="px-1 rounded bg-slate-800 text-slate-500">${d.id.slice(1)}</span>`;
+        inList.innerHTML += `<div class="flex items-center justify-between px-2 py-1"><div><span class="font-mono-code font-bold">${d.id}</span> <span class="text-slate-500">(${d.term})</span> ${d.name}</div><span id="ioBadge_${d.id}" class="px-1.5 py-0.5 rounded font-mono-code bg-slate-200 text-slate-500">OFF</span></div>`;
+        refIn.innerHTML += `<tr><td class="border border-slate-300 px-1.5 py-0.5 font-mono-code font-bold">${d.id}</td><td class="border border-slate-300 px-1.5 py-0.5">${d.term}</td><td class="border border-slate-300 px-1.5 py-0.5">${d.name}</td></tr>`;
+      });
+      OUTPUT_DEFS.forEach(d => {
+        miniY.innerHTML += `<span id="mLed_${d.id}" title="${d.term}: ${d.name}" class="px-1 rounded bg-slate-800 text-slate-500">${d.id.slice(1)}</span>`;
+        outList.innerHTML += `<div onclick="toggleForceOutput('${d.id}')" class="flex items-center justify-between px-2 py-1 cursor-pointer hover:bg-slate-50"><div><span class="font-mono-code font-bold">${d.id}</span> <span class="text-slate-500">(${d.term})</span> ${d.name}</div><span id="ioBadge_${d.id}" class="px-1.5 py-0.5 rounded font-mono-code bg-slate-200 text-slate-500">OFF</span></div>`;
+        refOut.innerHTML += `<tr><td class="border border-slate-300 px-1.5 py-0.5 font-mono-code font-bold">${d.id}</td><td class="border border-slate-300 px-1.5 py-0.5">${d.term}</td><td class="border border-slate-300 px-1.5 py-0.5">${d.name}</td></tr>`;
+      });
+    }
+
+    // =========================================================================
+    // 11. メインループ＆初期化（実機準拠でSTOP起動）
+    // =========================================================================
+    let frameCnt = 0;
+    function mainLoop() {
+      const dtMs = 30;
+      const dtSec = dtMs / 1000;
+
+      updateSensorInputs();
+      if (plc.running) {
+        executePlcScan(dtMs);
+      }
+      updatePhysics(dtSec);
+      updateThreeScene(dtSec);
+      updateUi();
+
+      frameCnt++;
+      if (plc.running && !plc.isDirty && frameCnt % 3 === 0) {
+        renderLadderGrid();
+      }
+    }
+
+    window.onload = function() {
+      initTablesAndButtons();
+      initThree();
+
+      try {
+        const saved = localStorage.getItem('gemini_bsk300fa_v8_grid');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          const migrated = parsed.map(row => {
+            const oldLen = row.cells.length;
+            if (oldLen < GRID_COLS) {
+              const outCell = row.cells[oldLen - 1];
+              const contacts = row.cells.slice(0, oldLen - 1);
+              while (contacts.length < GRID_COLS - 1) {
+                contacts.push({ type: 'EMPTY', dev: '', kVal: null });
+              }
+              const vLines = (row.vLines || []).slice(0, oldLen - 1);
+              while (vLines.length < GRID_COLS - 1) vLines.push(false);
+              return { cells: [...contacts, outCell], vLines };
+            }
+            return row;
+          });
+          plc.editGrid = migrated;
+          plc.compiledGrid = JSON.parse(JSON.stringify(migrated));
+        }
+      } catch (e) {}
+
+      renderLadderGrid();
+      updateWorkSlotButtons();
+      setRunMode(false); // 実機同様 STOP 状態で起動
+      setInterval(mainLoop, 30);
+    };
+  </script>
+</body>
+</html>

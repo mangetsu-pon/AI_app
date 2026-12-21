@@ -12,7 +12,14 @@
       font-family: 'Inter', 'Noto Sans JP', sans-serif;
       background-color: #f1f5f9;
       color: #1e293b;
-      overflow: hidden;
+      overflow-x: hidden;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+    @media (min-width: 1024px) {
+      body {
+        overflow: hidden;
+      }
     }
     .font-mono-code {
       font-family: 'JetBrains Mono', 'Consolas', monospace;
@@ -60,6 +67,10 @@
       border-bottom: 1px dotted #cbd5e1;
       cursor: pointer;
       user-select: none;
+      touch-action: manipulation;
+    }
+    #ladderGridScroll {
+      -webkit-overflow-scrolling: touch;
     }
     .ladder-cell.selected {
       outline: 2px solid #2563eb;
@@ -80,10 +91,10 @@
     }
   </style>
 </head>
-<body class="h-screen w-screen flex flex-col overflow-hidden select-none">
+<body class="min-h-screen lg:h-screen w-screen flex flex-col lg:overflow-hidden select-none">
 
   <!-- 上部ヘッダー（全リセット・RUN(運転)・STOP(停止)のみ） -->
-  <header class="bg-slate-900 text-white px-3 py-2 flex items-center justify-between gap-2 shrink-0 shadow z-30">
+  <header class="bg-slate-900 text-white px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0 shadow z-30">
     <div class="flex items-center gap-2.5 min-w-0">
       <span class="bg-blue-600 text-white font-bold px-2 py-0.5 rounded text-xs tracking-wider shrink-0">FX3G-40MR</span>
       <h1 class="text-sm sm:text-base font-bold truncate">BSK-300FA/S 3D PLCシミュレータ</h1>
@@ -117,10 +128,10 @@
   </div>
 
   <!-- メイン2カラム（100vhに収まるレイアウト） -->
-  <main class="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden p-2 gap-2">
+  <main class="flex-1 flex flex-col lg:flex-row lg:min-h-0 lg:overflow-hidden p-2 gap-2">
 
     <!-- 左カラム：状態案内バー ＋ 3Dビュー ＋ I/O LEDバー ＋ 操作パネル ＋ ワーク配置 -->
-    <section class="lg:w-[46%] flex flex-col gap-1.5 min-h-0 h-full">
+    <section class="lg:w-[46%] flex flex-col gap-1.5 lg:min-h-0 lg:h-full">
 
       <!-- 初めて使う人向けの RUN / STOP 状態案内バー -->
       <div id="runGuideBar" class="rounded-lg px-3 py-1.5 text-xs font-bold flex items-center justify-between gap-2 shrink-0 border transition-colors bg-rose-50 border-rose-300 text-rose-800">
@@ -128,8 +139,8 @@
       </div>
 
       <!-- 1. 3Dビューコンテナ -->
-      <div class="flex-1 bg-slate-800 rounded-xl border border-slate-300 shadow-sm relative overflow-hidden min-h-[180px]">
-        <div id="threeContainer" class="w-full h-full cursor-grab active:cursor-grabbing"></div>
+      <div class="h-[260px] sm:h-[320px] lg:h-auto lg:flex-1 bg-slate-800 rounded-xl border border-slate-300 shadow-sm relative overflow-hidden min-h-[180px]">
+        <div id="threeContainer" class="w-full h-full cursor-grab active:cursor-grabbing" style="touch-action: none;"></div>
 
         <!-- 左上：視点切替ボタン -->
         <div class="absolute top-2 left-2 flex items-center gap-1 bg-slate-900/80 backdrop-blur-sm p-1 rounded-lg border border-slate-700 text-[11px] text-white">
@@ -275,7 +286,7 @@
     </section>
 
     <!-- 右カラム：GX Works2風 ブロック配置ラダーエディタ / I/Oモニタ / 割付表 -->
-    <section class="lg:w-[54%] bg-white rounded-xl border border-slate-200 shadow-sm flex flex-col min-h-0 h-full overflow-hidden">
+    <section class="lg:w-[54%] bg-white rounded-xl border border-slate-200 shadow-sm flex flex-col h-[78vh] min-h-[480px] lg:min-h-0 lg:h-full overflow-hidden">
       <!-- タブバー -->
       <div class="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-2 pt-1.5 shrink-0">
         <div class="flex gap-1">
@@ -489,11 +500,11 @@
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-600 mb-1">デバイス名 (例: X00, Y04, M0, T0, C0, M8013)</label>
-          <input id="modalDevInput" type="text" placeholder="X00" class="w-full border border-slate-300 rounded px-2.5 py-1.5 text-sm font-mono-code uppercase focus:outline-none focus:ring-2 focus:ring-blue-500">
+          <input id="modalDevInput" type="text" placeholder="X00" class="w-full border border-slate-300 rounded px-2.5 py-1.5 text-base sm:text-sm font-mono-code uppercase focus:outline-none focus:ring-2 focus:ring-blue-500">
         </div>
         <div id="modalKRow" class="hidden">
           <label class="block text-xs font-bold text-slate-600 mb-1">設定値 (例: K20 = 2.0秒 / K3 = 3回)</label>
-          <input id="modalKInput" type="text" placeholder="K10" class="w-full border border-slate-300 rounded px-2.5 py-1.5 text-sm font-mono-code uppercase focus:outline-none focus:ring-2 focus:ring-blue-500">
+          <input id="modalKInput" type="text" placeholder="K10" class="w-full border border-slate-300 rounded px-2.5 py-1.5 text-base sm:text-sm font-mono-code uppercase focus:outline-none focus:ring-2 focus:ring-blue-500">
         </div>
         <div id="modalErr" class="hidden text-xs text-rose-600 font-semibold"></div>
       </div>
@@ -516,7 +527,7 @@
       <div class="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
         <div class="text-xs font-bold text-slate-700">名前を付けて保存（同名の場合は自動上書き）</div>
         <div class="flex gap-2">
-          <input id="saveNameInput" type="text" placeholder="例: 課題4-2 エアロボ" class="flex-1 border border-slate-300 rounded px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500">
+          <input id="saveNameInput" type="text" placeholder="例: 課題4-2 エアロボ" class="flex-1 border border-slate-300 rounded px-2.5 py-1.5 text-base sm:text-xs bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500">
           <button onclick="saveProgramToBrowser()" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold shrink-0">保存する</button>
         </div>
         <div id="saveFeedback" class="hidden text-xs font-semibold text-emerald-700"></div>
@@ -537,7 +548,7 @@
       <p class="text-xs text-slate-600">
         現在のラダー図がニーモニックに変換されています。ニーモニックを貼り付けて「グリッドへ読み込む」を押すと、ブロック配置ラダー図へ自動で反映されます（ステップ番号付きも可）。
       </p>
-      <textarea id="mnemonicModalText" rows="12" spellcheck="false" class="w-full font-mono-code text-xs p-2.5 bg-slate-900 text-slate-100 rounded-lg border border-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"></textarea>
+      <textarea id="mnemonicModalText" rows="12" spellcheck="false" class="w-full font-mono-code text-base sm:text-xs p-2.5 bg-slate-900 text-slate-100 rounded-lg border border-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"></textarea>
       <div id="mnemonicModalErr" class="hidden text-xs text-rose-600 font-mono-code bg-rose-50 p-2 rounded border border-rose-200"></div>
       <div class="flex justify-between items-center">
         <button onclick="copyMnemonicText()" class="px-3 py-1.5 rounded text-xs font-semibold bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700">📋 コピー</button>
@@ -1241,6 +1252,38 @@
         updateCameraPos();
       }, { passive: false });
 
+      let touchMode = null, prevTouch = { x: 0, y: 0 }, prevPinchDist = 0;
+      dom.addEventListener('touchstart', (e) => {
+        if (e.touches.length === 1) {
+          touchMode = 'orbit';
+          prevTouch = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        } else if (e.touches.length === 2) {
+          touchMode = 'pinch';
+          const dx = e.touches[0].clientX - e.touches[1].clientX;
+          const dy = e.touches[0].clientY - e.touches[1].clientY;
+          prevPinchDist = Math.hypot(dx, dy);
+        }
+      }, { passive: true });
+      dom.addEventListener('touchmove', (e) => {
+        if (touchMode === 'orbit' && e.touches.length === 1) {
+          e.preventDefault();
+          const cx = e.touches[0].clientX, cy = e.touches[0].clientY;
+          camYaw -= (cx - prevTouch.x) * 0.009;
+          camPitch = Math.max(0.15, Math.min(1.48, camPitch + (cy - prevTouch.y) * 0.009));
+          prevTouch = { x: cx, y: cy };
+          updateCameraPos();
+        } else if (touchMode === 'pinch' && e.touches.length === 2) {
+          e.preventDefault();
+          const dx = e.touches[0].clientX - e.touches[1].clientX;
+          const dy = e.touches[0].clientY - e.touches[1].clientY;
+          const dist = Math.hypot(dx, dy);
+          camDist = Math.max(6, Math.min(20, camDist - (dist - prevPinchDist) * 0.03));
+          prevPinchDist = dist;
+          updateCameraPos();
+        }
+      }, { passive: false });
+      dom.addEventListener('touchend', () => { touchMode = null; }, { passive: true });
+
       window.addEventListener('resize', () => {
         if (!renderer || !container) return;
         const w = container.clientWidth, h = container.clientHeight;
@@ -1394,7 +1437,7 @@
           const pRight = isRun && plc.poweredNodes[r] && plc.poweredNodes[r][c + 1];
           const vLineOn = (c < GRID_COLS - 1) && row.vLines[c];
 
-          html += `<div onmousedown="onCellMouseDown(event,${r},${c})" onmouseenter="onCellMouseEnter(${r},${c})" ondblclick="onCellDblClick(${r},${c})" class="ladder-cell flex-1 min-w-[52px] ${isSel ? 'selected' : (inRange && hasMulti ? 'in-range' : '')}">`;
+          html += `<div onmousedown="onCellMouseDown(event,${r},${c})" onmouseenter="onCellMouseEnter(${r},${c})" ondblclick="onCellDblClick(${r},${c})" ontouchstart="onCellTouchStart(event,${r},${c})" ontouchend="onCellTouchEnd(event,${r},${c})" class="ladder-cell flex-1 min-w-[52px] ${isSel ? 'selected' : (inRange && hasMulti ? 'in-range' : '')}">`;
           html += renderCellSvg(cell, pLeft, pRight, isRun);
           if (vLineOn) {
             const vColor = pRight ? '#2563eb' : '#334155';
@@ -1534,6 +1577,32 @@
     window.addEventListener('mouseup', () => {
       plc.isSelecting = false;
     });
+
+    let cellTouchStartPos = null;
+    let lastCellTap = { r: -1, c: -1, time: 0 };
+
+    function onCellTouchStart(e, r, c) {
+      if (e.touches.length !== 1) { cellTouchStartPos = null; return; }
+      cellTouchStartPos = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    }
+
+    function onCellTouchEnd(e, r, c) {
+      if (!cellTouchStartPos || e.changedTouches.length !== 1) return;
+      const dx = Math.abs(e.changedTouches[0].clientX - cellTouchStartPos.x);
+      const dy = Math.abs(e.changedTouches[0].clientY - cellTouchStartPos.y);
+      cellTouchStartPos = null;
+      if (dx > 10 || dy > 10) return; // スクロール操作はそのまま許可
+
+      e.preventDefault();
+      const now = Date.now();
+      if (lastCellTap.r === r && lastCellTap.c === c && (now - lastCellTap.time) < 350) {
+        lastCellTap = { r: -1, c: -1, time: 0 };
+        onCellDblClick(r, c);
+      } else {
+        lastCellTap = { r, c, time: now };
+        selectCell(r, c, false);
+      }
+    }
 
     function onCellDblClick(r, c) {
       selectCell(r, c);
